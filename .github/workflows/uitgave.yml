@@ -1,0 +1,42 @@
+# Bouwt bij elke push. Is het nummer in VERSIE nieuw, dan komt er een uitgave
+# en krijgen alle gebruikers bij het starten de vraag om bij te werken.
+name: Bouw en uitgave
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  bouw:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-i686-posix nsis cmake ninja-build unzip python3-pip
+      - run: ./bouw.sh
+      - run: g++ -O2 -std=c++17 -Isrc test/woorden_test.cpp -o /tmp/test && /tmp/test data/woorden.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Boekletter
+          path: |
+            bouw/Boekletter-Setup.exe
+            bouw/versie.txt
+          if-no-files-found: error
+  uitgave:
+    needs: bouw
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Boekletter
+      - run: |
+          v=v$(head -1 versie.txt)
+          if gh release view "$v" >/dev/null 2>&1; then echo "$v bestaat al, geen nieuwe uitgave"; exit 0; fi
+          gh release create "$v" Boekletter-Setup.exe versie.txt --target "$GITHUB_SHA" --title "Boekletter ${v#v}" \
+            --notes "Download **Boekletter-Setup.exe** en dubbelklik erop. Werkt op Windows 7 en nieuwer." --latest

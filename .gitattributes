@@ -1,0 +1,8 @@
+* text=auto
+*.sh text eol=lf
+*.traineddata binary
+*.bmp binary
+*.ico binary
+data/woorden.txt -text
+data/handleiding.txt -text
+data/licenties.txt -text

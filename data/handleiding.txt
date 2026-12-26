@@ -1,0 +1,35 @@
+﻿BOEKLETTER - oude boeken omzetten naar gewone tekst
+
+1. Klik op knop 1 en kies het boek (een pdf, of foto's van de bladzijden).
+2. Klik op knop 2 en wacht tot het klaar is.
+   Een dik boek kan uren duren. Dat is normaal. De pc mag aan blijven staan.
+3. Klik op knop 3 om de tekst te bekijken.
+
+Tip: zet eerst het vinkje bij "Alleen de eerste 5 scans, om te proberen".
+
+ALLE TEKSTEN staan in de map Documenten, Boekletter. Van elk boek zijn er twee:
+  - nu                    in de spelling van nu, om te lezen
+  - zoals in het boek     letterlijk, met de oude spelling
+Elke tekst is er als .rtf (voor WordPerfect) en als .txt (gewone tekst).
+Kolommen en bladzijden naast elkaar komen ook in de tekst naast elkaar.
+RODE woorden zijn onzeker: kijk die na in het boek.
+
+STOPPEN mag altijd. Klik later weer op knop 2 en het gaat verder waar het was.
+
+BOEKEN SCANNEN
+  - kies 300 dpi en grijstinten, en bewaar als pdf
+  - leg de bladzijden recht en zo vlak mogelijk
+  - druk een oud boek niet hard plat: de rug kan breken
+
+BIJWERKEN
+Is er een nieuwe versie, dan vraagt het programma dat bij het starten.
+Klik op "Nu bijwerken". De rest gaat vanzelf.
+
+GOED OM TE WETEN
+  - Alleen de spelling wordt vernieuwd (ghebroken wordt gebroken). De zinnen en
+    ouderwetse woorden blijven staan, en soms kiest het programma een verkeerd woord.
+    Gebruik voor een citaat altijd de tekst "zoals in het boek".
+  - Latijn wordt gelezen, maar niet vertaald.
+  - Handschrift kan het programma niet lezen.
+  - Uw boeken en teksten blijven op de pc. Het programma kijkt bij het starten alleen
+    even op internet of er een nieuwe versie is. Zonder internet werkt alles ook.
