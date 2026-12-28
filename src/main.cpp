@@ -306,6 +306,53 @@ static vector<RECT> veeg_beginletters(Beeld &im) {
   return uit;
 }
 
+// De staart van een y raakt soms een h of l op de regel eronder. Dan lijken twee letters
+// er een, en gaan beide regels fout. Knip zo'n hoog stuk door op de dunste plek.
+static void knip_regels_los(Beeld &im) {
+  PIX *p = pixCreate(im.b, im.h, 1);
+  if (!p) return;
+  l_uint32 *d = pixGetData(p);
+  const int wpl = pixGetWpl(p);
+  for (int y = 0; y < im.h; y++)
+    for (int x = 0; x < im.b; x++)
+      if (im.px[size_t(y) * im.b + x] < 128) SET_DATA_BIT(d + ptrdiff_t(y) * wpl, x);
+  PIXA *delen = nullptr;
+  BOXA *v = pixConnComp(p, &delen, 8);
+  vector<int> hoogtes;
+  const int n = v ? boxaGetCount(v) : 0;
+  auto maat = [&](int i) { l_int32 x, y, w, h; boxaGetBoxGeometry(v, i, &x, &y, &w, &h); return RECT{x, y, w, h}; };  // right/bottom = breedte/hoogte
+  for (int i = 0; i < n; i++) {
+    RECT k = maat(i);
+    if (k.bottom >= 12 && k.bottom < 200 && k.right >= 4) hoogtes.push_back(k.bottom);
+  }
+  if (hoogtes.size() > 100) {
+    std::sort(hoogtes.begin(), hoogtes.end());
+    const int H = hoogtes[hoogtes.size() * 9 / 10];  // hoogte van een letter met stok
+    for (int i = 0; i < n; i++) {
+      RECT k = maat(i);
+      const int b = k.right, h = k.bottom;
+      if (h < H * 1.5 || h > H * 2.8 || b > H * 4 || b < 6) continue;
+      PIX *q = pixaGetPix(delen, i, L_CLONE);
+      l_uint32 *e = pixGetData(q);
+      const int w = pixGetWpl(q);
+      int beste = -1, minst = max(3, H / 5) + 1;
+      for (int y = h * 3 / 10; y < h * 7 / 10; y++) {
+        int t = 0;
+        for (int x = 0; x < b; x++) t += GET_DATA_BIT(e + ptrdiff_t(y) * w, x);
+        if (t < minst) minst = t, beste = y;
+      }
+      if (beste > 0)
+        for (int y = beste; y < min(h, beste + 2); y++)
+          for (int x = 0; x < b; x++)
+            if (GET_DATA_BIT(e + ptrdiff_t(y) * w, x)) im.px[size_t(k.top + y) * im.b + k.left + x] = 255;
+      pixDestroy(&q);
+    }
+  }
+  boxaDestroy(&v);
+  pixaDestroy(&delen);
+  pixDestroy(&p);
+}
+
 // Een gedrukte streep tussen twee kolommen: lees dan eerst links en daarna rechts.
 // Boven, onder en tussen de strepen loopt de tekst (vaak een titel) over de hele breedte.
 static vector<RECT> gebieden(const Beeld &im, int x0, int x1) {
@@ -394,6 +441,7 @@ struct Woord {
   float z;        // zekerheid 0-100
   int breuk = 0;  // in het boek na zoveel letters afgebroken
   int vak = 0;    // vak waar de rest van het afgebroken woord staat
+  bool los = false;  // het streepje was een vlek: twee woorden, gewoon een nieuwe regel
 };
 // Vak: 3 per strook van de bladzijde; +0 hele breedte, +1 linkerkolom, +2 rechterkolom.
 struct Regel : vector<Woord> {
@@ -433,9 +481,6 @@ static Blad herken_deel(tesseract::TessBaseAPI &api, const Beeld &im, const RECT
     regels.back().push_back({w, it->Confidence(RIL_WORD)});
   } while (it->Next(RIL_WORD));
   api.Clear();
-  if (as && g.top > 0 && g.left < as - 50 && g.right > as + 50)  // titel van meer regels tussen de kolommen
-    for (size_t i = regels.size(); i-- > 1;)
-      if (regels[i].midden) regels[i - 1].midden = true;
   for (auto &q : begin)  // teken \u25a1: hier hoort een versierde beginletter
     for (size_t i = 0; i < plek.size(); i++) {
       int m = g.top + (plek[i].top + plek[i].bottom) / 2, x = g.left + plek[i].left;
@@ -462,6 +507,11 @@ static Blad herken_deel(tesseract::TessBaseAPI &api, const Beeld &im, const RECT
     for (size_t i = 0; i < plek.size(); i++)
       regels[i].midden = plek[i].right - plek[i].left < (as ? g.right - g.left : W) * .85 && abs(g.left + (plek[i].left + plek[i].right) / 2 - m) < (as ? 45 : W * .03) &&
                          (as || plek[i].left > L + W * .08);
+    if (as && g.top > 0) {  // titel van meer regels tussen de kolommen: een regel die er iets naast staat hoort er ook bij
+      auto kan = [&](size_t i) { return abs(g.left + (plek[i].left + plek[i].right) / 2 - m) < 130 && plek[i].right - plek[i].left < (g.right - g.left) * .85; };
+      for (size_t i = regels.size(); i-- > 1;) if (regels[i].midden && kan(i - 1)) regels[i - 1].midden = true;
+      for (size_t i = 1; i < regels.size(); i++) if (regels[i - 1].midden && kan(i)) regels[i].midden = true;
+    }
   }
   int vorig = -1;
   for (int i = 0; i < (int)regels.size(); i++) {
@@ -613,6 +663,47 @@ static Blad hertaal(Blad &boek, Spelling &sp) {
           break;
         }
     }
+    if (!latijn) for (size_t j = 0; j < a.size(); j++) for (size_t i = 0; i < a[j].size(); i++) {
+      Woord &w = a[j][i];
+      for (size_t k = 1; k + 1 < w.t.size(); k++)  // "af=grondt"
+        if (w.t[k] == L'=' && IsCharAlphaW(w.t[k - 1]) && IsCharAlphaW(w.t[k + 1])) w.t[k] = L'-';
+      // "doo?" midden in een zin: de ronde r van de gotische druk lijkt op een vraagteken.
+      const Woord *v = i + 1 < a[j].size() ? &a[j][i + 1] : j + 1 < a.size() && !a[j + 1].empty() ? &a[j + 1][0] : nullptr;
+      if (v && w.t.size() > 2 && wcschr(L"?!2", w.t.back()) && IsCharLowerW(v->t[0])) {
+        auto l = stukken(w.t.substr(0, w.t.size() - 1));
+        if (!l.empty() && IsCharAlphaW(l.back()[0]) && !sp.gewoon(smal(klein(l.back()))) && sp.gewoon(smal(klein(l.back())) + "r")) w.t.back() = L'r';
+      }
+      // Oude druk heeft geen accenten: "meest\u00e9r" is een vlekje boven de e.
+      for (auto &q : stukken(w.t)) {
+        if (!IsCharAlphaW(q[0]) || sp.woord(smal(klein(q)), g, n) == 2) continue;
+        wstring kaal = q;
+        static const wchar_t VAN[] = L"\u00e0\u00e1\u00e2\u00e3\u00e8\u00e9\u00ea\u00ec\u00ed\u00ee\u00f2\u00f3\u00f4\u00f9\u00fa\u00fb", NAAR[] = L"aaaaeeeiiiooouuu";
+        for (auto &c : kaal) if (const wchar_t *p = wcschr(VAN, c)) c = NAAR[p - VAN];
+        // Twee hoofdletters waar er een staat: "WMaer".
+        if (kaal.size() > 3 && IsCharUpperW(kaal[0]) && IsCharUpperW(kaal[1]) && IsCharLowerW(kaal[2]))
+          for (int weg : {1, 0}) {
+            wstring k = kaal;
+            k.erase(weg, 1);
+            if (sp.gewoon(smal(klein(k)))) { kaal = k; break; }
+          }
+        if (kaal != q && sp.woord(smal(klein(kaal)), g, n)) {
+          int d = int(q.size() - kaal.size());
+          w.t.replace(w.t.find(q), q.size(), kaal);
+          if (w.breuk) w.breuk = max(1, w.breuk - d);
+        }
+      }
+    }
+    // "te-" + "worden": bestaat het geplakte woord niet en de twee delen wel, dan was het streepje een vlek.
+    if (!latijn) for (auto &r : a) for (auto &w : r) {
+      if (!w.breuk || w.breuk >= (int)w.t.size()) continue;
+      auto l = stukken(w.t.substr(0, w.breuk)), q = stukken(w.t.substr(w.breuk)), h = stukken(w.t);
+      if (l.empty() || q.empty() || l.back().size() < 2 || q[0].size() < 2 || !IsCharAlphaW(l.back()[0]) || !IsCharAlphaW(q[0][0])) continue;
+      size_t k = l.size() - 1;
+      if (k >= h.size() || sp.woord(smal(klein(h[k])), g, n) == 2) continue;
+      if (!sp.gewoon(smal(klein(l.back()))) || !sp.gewoon(smal(klein(q[0])))) continue;
+      w.t.insert(w.breuk, L" ");
+      w.los = true;
+    }
     // "hoofde linghe": een woord dat in tweeen gelezen is.
     if (!latijn) for (auto &r : a) for (size_t i = 0; i + 1 < r.size(); i++) {
       auto l = stukken(r[i].t), q = stukken(r[i + 1].t);
@@ -691,8 +782,8 @@ static vector<Druk> drukregels(const Blad &b, bool als_boek) {
       for (auto &w : r) {
         if (!als_boek || !w.breuk) { uit.back().w.push_back(w); continue; }
         Woord l = w, q = w;
-        l.t = w.t.substr(0, w.breuk) + L"-";
-        q.t = w.t.substr(w.breuk);
+        l.t = w.t.substr(0, w.breuk) + (w.los ? L"" : L"-");
+        q.t = w.t.substr(w.breuk + w.los);
         uit.back().w.push_back(l);
         uit.push_back({w.vak, false, false, {q}});
         open = true;
@@ -934,6 +1025,7 @@ static Uitslag verwerk(const vector<wstring> &bestanden, bool proef, const wstri
           if (!lees_pagina(pag[i], im)) throw Fout{L""};
           int m = snede(im);
           auto begin = veeg_beginletters(im);
+          knip_regels_los(im);
           if (m) res[i].push_back(herken(*api, im, 0, m, stop, begin));
           if (!stop) res[i].push_back(herken(*api, im, m, im.b, stop, begin));
           if (stop) return;

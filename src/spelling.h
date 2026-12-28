@@ -43,7 +43,7 @@ class Spelling {
       {"f","s",.8f,'-'}, {"p","y",.8f,'-'}, {"y","p",.8f,'-'}, {"y","v",1.f,'^'}, {"nu","mi",.9f,'-'}, {"tu","in",.9f,'^'}, {"2","r",.2f,'-'}, {"!","r",.2f,'-'}, {"?","r",.2f,'-'}, {"z","r",.9f,'-'}, {"y","r",1.3f,'-'}, {"e","r",1.5f,'-'},
       {"ff","ss",.8f,'-'}, {"fl","ss",1.1f,'-'}, {"n","u",1.3f,'-'}, {"u","n",1.3f,'-'}, {"c","e",1.2f,'-'}, {"k","r",1.1f,'^'}, {"r","k",1.3f,'^'},
       {"v","y",1.1f,'-'}, {"yp","y",.6f,'-'}, {"py","y",.6f,'-'}, {"m","in",1.5f,'-'}, {"in","m",1.5f,'-'}, {"b","h",1.4f,'-'}, {"b","v",1.4f,'^'}, {"l","t",1.5f,'-'},
-      {"i","l",1.5f,'-'}, {"0","o",.3f,'-'}, {"1","i",.3f,'-'}, {"o","d",1.6f,'^'}};
+      {"i","l",1.5f,'-'}, {"0","o",.3f,'-'}, {"1","i",.3f,'-'}, {"o","d",1.6f,'^'}, {"s","",1.f,'$'}, {"ys","s",1.f,'-'}};
     return r;
   }
 
@@ -187,6 +187,8 @@ class Spelling {
     return uit;
   }
 
+  // Een heel gewoon woord, ook zonder dat er iets aan veranderd hoeft te worden.
+  bool gewoon(const S &w) const { return vast.count(w) || rang(w) >= 5; }
   bool is_vast(const S &w) const { return vast.count(w) > 0; }
   // Welke versierde beginletter hoort voor deze rest? 0 als dat niet te zeggen is.
   char beginletter(const S &rest) const {
