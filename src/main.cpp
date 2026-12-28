@@ -1294,7 +1294,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR, int) {
   RECT r{0, 0, S(640), S(520)};
   AdjustWindowRect(&r, stijl, FALSE);
   int b = r.right - r.left, h = r.bottom - r.top;
-  HWND w = CreateWindowExW(0, k.lpszClassName, NAAM, stijl, wa.left + (wa.right - wa.left - b) / 2,
+  HWND w = CreateWindowExW(0, k.lpszClassName, L"Boekletter " VERSIE, stijl, wa.left + (wa.right - wa.left - b) / 2,
                            max((int)wa.top, int(wa.top + (wa.bottom - wa.top - h) / 2)), b, h, nullptr, nullptr, hi, nullptr);
   ShowWindow(w, SW_SHOW);
   if (n > 1) stel_in(vector<wstring>(arg + 1, arg + n));
