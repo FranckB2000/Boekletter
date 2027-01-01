@@ -716,20 +716,33 @@ static Blad hertaal(Blad &boek, Spelling &sp) {
       r.erase(r.begin() + i + 1);
     }
     nu.emplace_back();
-    for (auto &r : a) {
+    const bool heden = Spelling::tegenwoordig(alles);
+    bool ontkend = false;  // staat er eerder in de zin "niet" of "geen"?
+    string vorig;          // het vorige woord zoals in het boek; leeg na een leesteken
+    for (size_t ri = 0; ri < a.size(); ri++) {
+      auto &r = a[ri];
       nu.back().emplace_back();
       Regel &doel = nu.back().back();
       doel.vak = r.vak;
       doel.midden = r.midden;
-      if (latijn || Spelling::is_latijn(woorden_van(r))) { doel = r; continue; }
-      for (auto &w : r) {
+      if (latijn || Spelling::is_latijn(woorden_van(r))) { doel = r; vorig.clear(); continue; }
+      for (size_t wi = 0; wi < r.size(); wi++) {
+        Woord &w = r[wi];
+        const Woord *erna = wi + 1 < r.size() ? &r[wi + 1] : ri + 1 < a.size() && !a[ri + 1].empty() ? &a[ri + 1][0] : nullptr;
+        string volgend;
+        if (erna) { auto q = stukken(erna->t); if (IsCharAlphaW(q[0][0])) volgend = smal(klein(q[0])); }
+        const bool volgt_naam = erna && IsCharUpperW(erna->t[0]);
+        float gok = 100;  // lager als de betekenis uit de zin geraden is
         wstring oud, nieuw;
         float z = w.z;
         bool bekend = true;
         int letters = 0;
+        string plak;  // met het vorige woord samen een woord
         for (auto &s : stukken(w.t)) {
           if (!IsCharAlphaW(s[0])) {
             oud += s;
+            vorig.clear();
+            if (s.find_first_of(L".;:?!") != wstring::npos) ontkend = false;
             for (wchar_t c : s) {
               if (c == L'/' && !nieuw.empty() && nieuw.back() == L'-') nieuw.pop_back();
               nieuw += c == L'/' ? L',' : c;
@@ -744,6 +757,18 @@ static Blad hertaal(Blad &boek, Spelling &sp) {
           }
           int k = kaal.size() < 2 ? 2 : sp.woord(smal(klein(kaal)), g, n);
           if (kaal.size() < 2) g = n = smal(klein(kaal));
+          // Woorden die pas in de zin duidelijk worden.
+          if (Spelling::in(g, " niet niets geen gheen geene gheene noyt nooit niemant niemandt niemand nergens ")) ontkend = true;
+          if (g == "noch" && ontkend && !Spelling::in(volgend, " meer overich overigh eens steeds altijt heden nu toe langer een veel niet geen ")) n = "noch", gok = 50;
+          if (g == "wert" && heden) n = "wordt", gok = 50;
+          if (g == "werden" && heden) n = "worden", gok = 50;
+          if (!nieuw.empty()) vorig.clear();
+          if (string zz = voor.empty() && oud.empty() ? Spelling::zichzelf(vorig, g) : ""; !zz.empty()) plak = zz;
+          else if (voor.empty() && oud.empty() && Spelling::in(vorig, " daer daar waer waar hier ") &&
+                   (Spelling::in(g, " toe mede ") || (g == "door" && !volgt_naam && !volgend.empty() &&
+                    !Spelling::in(volgend, " de het een den desen dese dit dat d't sijn haer hun onse alle "))))
+            plak = "+" + (g == "mede" ? string("mee") : n);
+          vorig = g;
           bool naam = IsCharUpperW(kaal[0]) && !k;  // onbekend met hoofdletter: vast een naam
           oud += (voor.empty() ? L"" : s.substr(0, 2)) + (naam ? kaal : als(kaal, breed(g)));
           nieuw += voor + (naam ? kaal : als(kaal, breed(n)));
@@ -756,6 +781,17 @@ static Blad hertaal(Blad &boek, Spelling &sp) {
         if (w.breuk) w.breuk = max(1, min(w.breuk + int(oud.size()) - int(w.t.size()), int(oud.size()) - 1));
         w.t = oud;
         w.z = z;
+        if (!plak.empty()) {
+          Regel *v = !doel.empty() ? &doel : nu.back().size() > 1 && !nu.back()[nu.back().size() - 2].empty() ? &nu.back()[nu.back().size() - 2] : nullptr;
+          if (v) {
+            Woord &q = v->back();
+            size_t e = 0;
+            while (e < nieuw.size() && IsCharAlphaW(nieuw[e])) e++;
+            q.t = (plak[0] == '+' ? q.t + breed(plak.substr(1)) : als(q.t, breed(plak))) + nieuw.substr(e);
+            q.z = min(q.z, z);
+            continue;
+          }
+        }
         size_t lees = min(nieuw.find_first_not_of(L",;:."), nieuw.size());
         if (lees && lees < nieuw.size() && !doel.empty()) {  // "is /welcke" wordt "is, welke"
           doel.back().t += nieuw.substr(0, lees);
@@ -763,7 +799,7 @@ static Blad hertaal(Blad &boek, Spelling &sp) {
         }
         bool los = nieuw.find_first_not_of(L",;:.!?") == wstring::npos;  // "is /" wordt "is,"
         if (los && !doel.empty()) doel.back().t += nieuw;
-        else doel.push_back({nieuw, z});
+        else doel.push_back({nieuw, min(z, gok)});
       }
     }
   }

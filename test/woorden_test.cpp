@@ -20,6 +20,8 @@ int main(int n, char **a) {
     if (g != r[1] || m != r[2]) std::cerr << r[0] << ": " << g << " / " << m << ", verwacht " << r[1] << " / " << r[2] << "\n", fout++;
   }
   if (!Spelling::is_latijn({"gallia", "est", "omnis", "divisa", "in", "partes", "tres"})) std::cerr << "Latijn niet herkend\n", fout++;
+  if (Spelling::zichzelf("sijn", "selven") != "zichzelf" || !Spelling::zichzelf("hy", "selve").empty()) std::cerr << "zichzelf\n", fout++;
+  if (!Spelling::tegenwoordig({"die", "is", "ende", "gaet"}) || Spelling::tegenwoordig({"god", "sach", "ende", "was"})) std::cerr << "tijd\n", fout++;
   std::cout << (fout ? "FOUT" : "goed") << "\n";
   return fout != 0;
 }

@@ -121,7 +121,7 @@ class Spelling {
       "ons ons|u u|uwe uw|uwen uw|uyt uit|wt uit|wten uit den|goet goed|quaet kwaad|quade kwade|broot brood|doot dood|heylighe heilige|heylige heilige|heyligen heiligen|"
       "helle hel|eewigh eeuwig|eeuwighe eeuwige|vloeck vloek|perijckel perikel|perijckelen perikelen|ware ware|liete liete|vergave vergave|aerde aarde|hemel hemel|geest geest|gheest geest|"
       "leven leven|besmettende besmettende|kennisse kennis|verlossinghe verlossing|verlossinge verlossing|zyn zijn|syde zijde|tijdt tijd|tijt tijd|tyt tijd|heyl-meester heelmeester|heylmeester heelmeester|"
-      "misdadighe misdadige|gantsch gans|gantsche ganse|gansch gans|gansche ganse|natueren nature|nature nature|overtredet overtreedt|moordadige moorddadige|hoofdelinghe hoofdelings|hoofdelinge hoofdelings|reede reeds|moordadighe moorddadige|deghe dege|grooten grote|groote grote|groot groot|heyr heir|sulcx zulks|verde ver|bestaet bestaat|teghen tegen|tegen tegen|hun hun|hen hen|meer meer|maer maar|daerom daarom|waerom waarom|hier hier|alhier alhier|";
+      "misdadighe misdadige|gantsch gans|gantsche ganse|gansch gans|gansche ganse|natueren nature|nature nature|overtredet overtreedt|moordadige moorddadige|voorgaenden voorgaanden|voorgaende voorgaande|navolgenden navolgenden|volgenden volgenden|hoofdelinghe hoofdelings|hoofdelinge hoofdelings|reede reeds|moordadighe moorddadige|deghe dege|grooten grote|groote grote|groot groot|heyr heir|sulcx zulks|verde ver|bestaet bestaat|teghen tegen|tegen tegen|hun hun|hen hen|meer meer|maer maar|daerom daarom|waerom waarom|hier hier|alhier alhier|";
     S s = V;
     for (size_t p = 0, e; (e = s.find('|', p)) != S::npos; p = e + 1) {
       S d = s.substr(p, e - p);
@@ -198,6 +198,28 @@ class Spelling {
       if (p > top) top = p, beste = c;
     }
     return beste;
+  }
+
+  static bool in(const S &w, const char *lijst) {  // lijst: " een twee drie "
+    return !w.empty() && strstr(lijst, (" " + w + " ").c_str()) != nullptr;
+  }
+  // Vertelt deze alinea in de tegenwoordige tijd? "Wert" betekent dan wordt, anders werd.
+  static bool tegenwoordig(const std::vector<S> &ws) {
+    int nu = 0, toen = 0;
+    for (auto &w : ws) {
+      nu += in(w, " is heeft hebben wort wordt worden gaet gaat kent weet moet moeten kan konnen sal zal sullen siet doet staet staat seght spreeckt leert wil willen ");
+      toen += in(w, " was waren had hadde hadden sach zag saghen seyde zeide seyden ginck ging gingen quam quamen sprack antwoorde dede deden stont nam gaf riep ");
+    }
+    return nu > toen;
+  }
+  // "sijn selven" is zichzelf. Leeg als het niet bij elkaar hoort.
+  static S zichzelf(const S &voor, const S &w) {
+    if (!in(w, " selven zelven ")) return "";
+    if (in(voor, " sijn zijn syn hun haer haar hem sich zich ")) return "zichzelf";
+    if (in(voor, " my mij ")) return "mijzelf";
+    if (voor == "u") return "uzelf";
+    if (voor == "ons") return "onszelf";
+    return "";
   }
 
   static bool is_latijn(const std::vector<S> &ws) {
