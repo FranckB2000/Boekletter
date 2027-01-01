@@ -43,7 +43,7 @@ fi
 i686-w64-mingw32-g++-posix -std=c++17 -O2 -msse2 -mfpmath=sse -mstackrealign -D_WIN32_WINNT=0x0601 -Wall \
   "-DVERSIE=\"$VERSIE\"" ${EXTRA:-} -I"$I/include" src/main.cpp "$B/app.o" -o "$B/Boekletter.exe" \
   -mwindows -static -s -Wl,--large-address-aware -L"$I/lib" -ltesseract53 -lleptonica-1.84.1 \
-  -lgdiplus -lcomctl32 -lcomdlg32 -lshlwapi -lole32 -lshell32 -lws2_32 -lwinhttp -lcrypt32 -ladvapi32
+  -lgdiplus -lcomctl32 -lcomdlg32 -lshlwapi -lole32 -luuid -lshell32 -lws2_32 -lwinhttp -lcrypt32 -ladvapi32
 makensis -V2 "-DVERSIE=$VERSIE" "-DBOUW=$B" installer/setup.nsi
 printf '%s\n%s\n' "$VERSIE" "$(sha256sum "$B/Boekletter-Setup.exe" | cut -d' ' -f1)" > "$B/versie.txt"
 echo "Klaar: bouw/Boekletter-Setup.exe ($VERSIE)"

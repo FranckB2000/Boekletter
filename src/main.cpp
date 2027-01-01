@@ -13,6 +13,7 @@
 #include <objidl.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 #include <shlwapi.h>
 using std::min;
 using std::max;
@@ -1072,7 +1073,8 @@ static Uitslag verwerk(const vector<wstring> &bestanden, bool proef, const wstri
   u.mislukt = mislukt;
   if (!schrijf_bestand(u.boek, naar_rtf(boek, true)) || !schrijf_bestand(doel + B + L".txt", naar_txt(boek, true)) ||
       !schrijf_bestand(u.nu, naar_rtf(nu, false)) || !schrijf_bestand(doel + N + L".txt", naar_txt(nu, false)))
-    throw Fout{L"Het resultaat kan niet bewaard worden in:\n\n" + uitmap + L"\n\nIs de schijf vol?"};
+    throw Fout{L"Het resultaat kan niet bewaard worden in:\n\n" + uitmap + L"\n\nIs de schijf vol, of is de USB-stick eruit? Kies anders een andere map en klik weer op knop 2; "
+               L"het lezen hoeft dan niet opnieuw."};
   if (!proef) {
     for (size_t i = 0; i < pag.size(); i++) DeleteFileW(cache(i).c_str());
     RemoveDirectoryW(werk.c_str());
@@ -1082,10 +1084,10 @@ static Uitslag verwerk(const vector<wstring> &bestanden, bool proef, const wstri
 
 // ---------------------------------------------------------------- venster
 
-enum { KIES = 101, PROEFVAK, ZET, OPEN_NU, OPEN_BOEK, OPEN_MAP };
+enum { KIES = 101, PROEFVAK, ZET, OPEN_NU, OPEN_BOEK, OPEN_MAP, ANDERE_MAP };
 enum { WM_STAP = WM_APP + 1, WM_KLAAR, WM_NIEUW, WM_OPGEHAALD, WM_HAALT };
 
-static HWND hoofd, kopje, kies, keuze, proefvak, zet, balk, status, open_nu, open_boek, open_map;
+static HWND opslaan, andere_map, hoofd, kopje, kies, keuze, proefvak, zet, balk, status, open_nu, open_boek, open_map;
 static HFONT gewoon, groot;
 static vector<wstring> gekozen;
 static std::atomic<bool> stop{false};
@@ -1106,11 +1108,89 @@ static void zeg(const wstring &s) { SetWindowTextW(status, s.c_str()); }
 static void schakel() {
   EnableWindow(kies, !bezig && !bijwerken);
   EnableWindow(proefvak, !bezig && !bijwerken);
+  EnableWindow(andere_map, !bezig && !bijwerken);
   EnableWindow(zet, !bijwerken && !gekozen.empty() && !(bezig && stop));
   SetWindowTextW(zet, bezig ? L"Stoppen" : L"2.  Zet om naar tekst");
   bool er = !bezig && !laatste.nu.empty();
   EnableWindow(open_nu, er);
   EnableWindow(open_boek, er);
+}
+
+// ---- waar de teksten komen; de keuze wordt onthouden
+
+static const wchar_t *SLEUTEL = L"Software\\Boekletter";
+
+static wstring gewone_map() { return speciale_map(CSIDL_PERSONAL) + L"\\Boekletter"; }
+
+static wstring onthouden_map() {
+  wchar_t b[2048];
+  DWORD n = sizeof b - sizeof(wchar_t), soort = 0;
+  HKEY k;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, SLEUTEL, 0, KEY_READ, &k)) return gewone_map();
+  LONG fout = RegQueryValueExW(k, L"Map", nullptr, &soort, (BYTE *)b, &n);
+  RegCloseKey(k);
+  if (fout || soort != REG_SZ) return gewone_map();
+  b[n / sizeof(wchar_t)] = 0;
+  return *b ? wstring(b) : gewone_map();
+}
+
+static void onthoud_map() {
+  HKEY k;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, SLEUTEL, 0, nullptr, 0, KEY_WRITE, nullptr, &k, nullptr)) return;
+  RegSetValueExW(k, L"Map", 0, REG_SZ, (const BYTE *)uitmap.c_str(), DWORD((uitmap.size() + 1) * sizeof(wchar_t)));
+  RegCloseKey(k);
+}
+
+static bool kan_bewaren(const wstring &map) {
+  SHCreateDirectoryExW(nullptr, map.c_str(), nullptr);
+  wstring p = map + L"\\boekletter-" + std::to_wstring(GetCurrentProcessId()) + L".tmp";
+  HANDLE h = CreateFileW(p.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  CloseHandle(h);
+  return true;
+}
+
+static void toon_map() {
+  wstring doc = speciale_map(CSIDL_PERSONAL), m = uitmap;
+  if (m.size() > doc.size() && !StrCmpNIW(m.c_str(), doc.c_str(), (int)doc.size()) && m[doc.size()] == L'\\')
+    m = L"Documenten" + m.substr(doc.size());
+  SetWindowTextW(opslaan, (L"Opslaan in:  " + m + (m.back() == L':' ? L"\\" : L"")).c_str());
+}
+
+static void kies_map() {
+  IFileOpenDialog *d = nullptr;
+  if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return;
+  DWORD o = 0;
+  d->GetOptions(&o);
+  d->SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+  d->SetTitle(L"Waar moeten de teksten komen?");
+  d->SetOkButtonLabel(L"Hier opslaan");
+  IShellItem *begin = nullptr;
+  wstring b = bestaat(uitmap + L"\\") ? uitmap + L"\\" : speciale_map(CSIDL_PERSONAL);
+  if (SUCCEEDED(SHCreateItemFromParsingName(b.c_str(), nullptr, IID_PPV_ARGS(&begin)))) {
+    d->SetFolder(begin);
+    begin->Release();
+  }
+  wstring keus;
+  IShellItem *i = nullptr;
+  if (SUCCEEDED(d->Show(hoofd)) && SUCCEEDED(d->GetResult(&i))) {
+    LPWSTR p = nullptr;
+    if (SUCCEEDED(i->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
+      keus = p;
+      CoTaskMemFree(p);
+    }
+    i->Release();
+  }
+  d->Release();
+  while (!keus.empty() && keus.back() == L'\\') keus.pop_back();  // "E:\\"
+  if (keus.empty()) return;
+  if (!kan_bewaren(keus)) {
+    MessageBoxW(hoofd, (L"In deze map mag niet opgeslagen worden:\n\n" + keus + L"\n\nKies een andere map.").c_str(), NAAM, MB_ICONINFORMATION);
+    return;
+  }
+  uitmap = keus;
+  onthoud_map();
+  toon_map();
 }
 
 static void stel_in(vector<wstring> v) {
@@ -1204,6 +1284,11 @@ static void begin() {
     return;
   }
   if (werker.joinable()) werker.join();
+  if (!kan_bewaren(uitmap)) {  // nu al zeggen, niet pas na uren lezen
+    MessageBoxW(hoofd, (L"In deze map kan niet opgeslagen worden:\n\n" + uitmap +
+                        L"\n\nZit de USB-stick er nog in? Klik anders op \"Andere map\".").c_str(), NAAM, MB_ICONINFORMATION);
+    return;
+  }
   bool proef = Button_GetCheck(proefvak) == BST_CHECKED;
   stop = false;
   bezig = true;
@@ -1280,13 +1365,16 @@ static LRESULT CALLBACK venster(HWND w, UINT m, WPARAM a, LPARAM l) {
       kopje = maak(L"STATIC", L"Oude boeken omzetten naar gewone tekst", 0, 24, 18, 592, 32, 0, groot);
       kies = maak(L"BUTTON", L"1.  Kies het boek", K, 24, 64, 592, 62, KIES, groot);
       keuze = maak(L"STATIC", L"Nog geen boek gekozen.", SS_NOPREFIX | SS_ENDELLIPSIS, 28, 134, 584, 28, 0, gewoon);
-      zet = maak(L"BUTTON", L"", K, 24, 176, 592, 62, ZET, groot);
-      proefvak = maak(L"BUTTON", L" Alleen de eerste 5 scans, om te proberen", WS_TABSTOP | BS_AUTOCHECKBOX, 28, 246, 584, 30, PROEFVAK, gewoon);
-      balk = maak(PROGRESS_CLASSW, L"", 0, 24, 290, 592, 22, 0, gewoon);
-      status = maak(L"STATIC", L"Klik op knop 1 om te beginnen.", SS_NOPREFIX, 28, 320, 584, 56, 0, gewoon);
-      open_nu = maak(L"BUTTON", L"3.  Bekijk in de spelling van nu", K, 24, 384, 592, 62, OPEN_NU, groot);
-      open_boek = maak(L"BUTTON", L"Zoals in het boek", K, 24, 456, 290, 44, OPEN_BOEK, gewoon);
-      open_map = maak(L"BUTTON", L"Map met alle teksten", K, 326, 456, 290, 44, OPEN_MAP, gewoon);
+      andere_map = maak(L"BUTTON", L"Andere map...", K, 456, 170, 160, 40, ANDERE_MAP, gewoon);
+      zet = maak(L"BUTTON", L"", K, 24, 222, 592, 62, ZET, groot);
+      opslaan = maak(L"STATIC", L"", SS_NOPREFIX | SS_PATHELLIPSIS, 28, 179, 420, 28, 0, gewoon);
+      proefvak = maak(L"BUTTON", L" Alleen de eerste 5 scans, om te proberen", WS_TABSTOP | BS_AUTOCHECKBOX, 28, 292, 584, 30, PROEFVAK, gewoon);
+      balk = maak(PROGRESS_CLASSW, L"", 0, 24, 334, 592, 22, 0, gewoon);
+      status = maak(L"STATIC", L"Klik op knop 1 om te beginnen.", SS_NOPREFIX, 28, 364, 584, 56, 0, gewoon);
+      open_nu = maak(L"BUTTON", L"3.  Bekijk in de spelling van nu", K, 24, 426, 592, 62, OPEN_NU, groot);
+      open_boek = maak(L"BUTTON", L"Zoals in het boek", K, 24, 498, 290, 44, OPEN_BOEK, gewoon);
+      open_map = maak(L"BUTTON", L"Map met alle teksten", K, 326, 498, 290, 44, OPEN_MAP, gewoon);
+      toon_map();
       schakel();
       DragAcceptFiles(w, TRUE);
       return 0;
@@ -1302,12 +1390,13 @@ static LRESULT CALLBACK venster(HWND w, UINT m, WPARAM a, LPARAM l) {
           break;
         }
         case KIES: kies_boek(); break;
+        case ANDERE_MAP: kies_map(); break;
         case ZET: begin(); break;
         case OPEN_NU: open(laatste.nu); break;
         case OPEN_BOEK: open(laatste.boek); break;
         case OPEN_MAP:
           SHCreateDirectoryExW(nullptr, uitmap.c_str(), nullptr);
-          open(uitmap);
+          open(uitmap + L"\\");
           break;
       }
       return 0;
@@ -1350,7 +1439,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR, int) {
     MessageBoxW(nullptr, L"Er ontbreekt een onderdeel. Installeer Boekletter opnieuw.", NAAM, MB_ICONERROR);
     return 1;
   }
-  uitmap = speciale_map(CSIDL_PERSONAL) + L"\\Boekletter";
+  uitmap = onthouden_map();
 
   int n = 0;
   LPWSTR *arg = CommandLineToArgvW(GetCommandLineW(), &n);
@@ -1367,7 +1456,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR, int) {
   ReleaseDC(nullptr, dc);
   RECT wa;
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-  dpi = min(dpi, int((wa.bottom - wa.top - 40) * 96 / 520));  // past ook op een klein scherm
+  dpi = min(dpi, int((wa.bottom - wa.top - 40) * 96 / 562));  // past ook op een klein scherm
   auto font = [](int px, int dik) {
     return CreateFontW(-S(px), 0, 0, 0, dik, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
   };
@@ -1383,7 +1472,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR, int) {
   k.lpszClassName = L"BoekletterVenster";
   RegisterClassW(&k);
   const DWORD stijl = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-  RECT r{0, 0, S(640), S(520)};
+  RECT r{0, 0, S(640), S(562)};
   AdjustWindowRect(&r, stijl, FALSE);
   int b = r.right - r.left, h = r.bottom - r.top;
   HWND w = CreateWindowExW(0, k.lpszClassName, L"Boekletter " VERSIE, stijl, wa.left + (wa.right - wa.left - b) / 2,

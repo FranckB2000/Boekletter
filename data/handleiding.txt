@@ -7,7 +7,8 @@
 
 Tip: zet eerst het vinkje bij "Alleen de eerste 5 scans, om te proberen".
 
-ALLE TEKSTEN staan in de map Documenten, Boekletter. Van elk boek zijn er twee:
+ALLE TEKSTEN komen in de map Documenten, Boekletter. Wilt u ze ergens anders, klik
+dan op "Andere map". Boekletter onthoudt uw keuze. Van elk boek zijn er twee:
   - nu                    in de spelling van nu, om te lezen
   - zoals in het boek     letterlijk, met de oude spelling
 Elke tekst is er als .rtf (voor WordPerfect) en als .txt (gewone tekst).

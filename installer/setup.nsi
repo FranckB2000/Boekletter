@@ -99,7 +99,8 @@ Section
 SectionEnd
 
 Section Uninstall
-  ; De gemaakte teksten in Documenten blijven staan.
+  ; De gemaakte teksten blijven staan.
+  DeleteRegKey HKCU "Software\Boekletter"
   Delete "$INSTDIR\Boekletter.exe"
   Delete "$INSTDIR\pdfium.dll"
   Delete "$INSTDIR\gotisch.traineddata"
