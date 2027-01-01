@@ -5,7 +5,7 @@
 
 enum { V_VORIGE = 201, V_VOLGENDE, V_WISSEL, V_HEEL, V_DICHT };
 
-static HWND voorbeeld, v_vorige, v_volgende, v_nummer, v_wissel, v_tekst, v_uitleg, v_heel, v_dicht;
+static HWND voorbeeld, v_vorige, v_volgende, v_nummer, v_wissel, v_tekst, v_uitleg, v_rood, v_heel, v_dicht;
 static vector<Kijkje> kijkjes;
 static size_t v_nu = 0;
 static bool v_als_boek = false, v_groot = false;
@@ -41,18 +41,27 @@ static void v_toon() {
 static void v_indeling() {
   RECT r;
   GetClientRect(voorbeeld, &r);
+  // De regelhoogte verschilt per Windows en lettertype: opmeten, niet gokken.
+  HDC dc = GetDC(voorbeeld);
+  HGDIOBJ oud = SelectObject(dc, gewoon);
+  TEXTMETRICW t{};
+  GetTextMetricsW(dc, &t);
+  SelectObject(dc, oud);
+  ReleaseDC(voorbeeld, dc);
+  const int regel = t.tmHeight + S(2);
   const int R = S(12), K = S(44), b = r.right, h = r.bottom;
-  const int midden = b * 45 / 100, onder = h - R - K;
+  const int rij = max(K, regel * 2), midden = b * 45 / 100, onder = h - R - rij;
   auto zet_op = [](HWND w, int x, int y, int b, int h) { MoveWindow(w, x, y, max(1, b), max(1, h), TRUE); };
   zet_op(v_vorige, R, R, S(120), K);
-  zet_op(v_nummer, R + S(120), R + S(10), midden - R * 2 - S(240), S(28));
+  zet_op(v_nummer, R + S(120), R + (K - regel) / 2, midden - R * 2 - S(240), regel);
   zet_op(v_volgende, midden - R - S(120), R, S(120), K);
   zet_op(v_wissel, b - R - S(260), R, S(260), K);
   v_vlak = {R, R * 2 + K, midden - R, onder - R};
   zet_op(v_tekst, midden, R * 2 + K, b - midden - R, onder - R * 3 - K);
-  zet_op(v_uitleg, R, onder, b - R * 4 - S(400), K);
-  zet_op(v_dicht, b - R - S(120), onder, S(120), K);
-  zet_op(v_heel, b - R * 2 - S(390), onder, S(270), K);
+  zet_op(v_uitleg, R, onder, b - R * 4 - S(390), regel);
+  zet_op(v_rood, R, onder + regel, b - R * 4 - S(390), regel);
+  zet_op(v_dicht, b - R - S(120), onder + (rij - K) / 2, S(120), K);
+  zet_op(v_heel, b - R * 2 - S(390), onder + (rij - K) / 2, S(270), K);
   InvalidateRect(voorbeeld, nullptr, TRUE);
 }
 
@@ -101,9 +110,10 @@ static void v_sluit() {
 static LRESULT CALLBACK v_venster(HWND w, UINT m, WPARAM a, LPARAM l) {
   switch (m) {
     case WM_SIZE: if (v_dicht) v_indeling(); return 0;
-    case WM_GETMINMAXINFO: ((MINMAXINFO *)l)->ptMinTrackSize = {S(760), S(420)}; return 0;
+    case WM_GETMINMAXINFO: ((MINMAXINFO *)l)->ptMinTrackSize = {S(840), S(420)}; return 0;
     case WM_CTLCOLORSTATIC:
       SetBkMode((HDC)a, TRANSPARENT);
+      if ((HWND)l == v_rood) SetTextColor((HDC)a, RGB(192, 0, 0));
       return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
     case WM_PAINT: {
       PAINTSTRUCT p;
@@ -193,7 +203,8 @@ static void open_voorbeeld(vector<Kijkje> k) {
   v_tekst = mk(MSFTEDIT_CLASS, L"", WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, WS_EX_CLIENTEDGE);
   SendMessageW(v_tekst, EM_EXLIMITTEXT, 0, 8 << 20);
   SendMessageW(v_tekst, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(S(12), S(12)));
-  v_uitleg = mk(L"STATIC", L"Klik op de scan om hem groter te zien.\nRode woorden zijn onzeker.", SS_NOPREFIX, 0);
+  v_uitleg = mk(L"STATIC", L"Klik op de scan om hem groter te zien.", SS_NOPREFIX | SS_ENDELLIPSIS, 0);
+  v_rood = mk(L"STATIC", L"Rode woorden zijn onzeker: kijk die na.", SS_NOPREFIX | SS_ENDELLIPSIS, 0);
   v_heel = mk(L"BUTTON", L"Goed, doe het hele boek", K, V_HEEL);
   v_dicht = mk(L"BUTTON", L"Sluiten", K, V_DICHT);
   v_indeling();
