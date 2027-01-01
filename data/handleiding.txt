@@ -6,6 +6,8 @@
 3. Klik op knop 3 om de tekst te bekijken.
 
 Tip: zet eerst het vinkje bij "Alleen de eerste 5 scans, om te proberen".
+U krijgt dan een voorbeeld: links de scan, rechts de tekst. Is het goed, klik dan
+op "Goed, doe het hele boek".
 
 ALLE TEKSTEN komen in de map Documenten, Boekletter. Wilt u ze ergens anders, klik
 dan op "Andere map". Boekletter onthoudt uw keuze. Van elk boek zijn er twee:

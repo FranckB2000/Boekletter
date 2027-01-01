@@ -851,14 +851,25 @@ static bool heeft_kolommen(const vector<Druk> &d) {
 }
 
 // Kolommen en opengeslagen bladzijden komen naast elkaar, net als in het boek.
-static string naar_rtf(const vector<Blad> &boek, bool als_boek) {
+// kijk = voor het voorbeeldvenster: kolommen onder elkaar en zonder nummers, zodat het in een smal vak past.
+static string naar_rtf(const vector<Blad> &boek, bool als_boek, bool kijk = false) {
   bool liggend = false;
   for (auto &b : boek) liggend |= b.rechts;
   const int breedte = liggend ? 14400 : 9640;
   string s = string("{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl{\\f0\\froman Times New Roman;}}"
              "{\\colortbl;\\red192\\green0\\blue0;\\red120\\green120\\blue120;}") +
              (liggend ? "\\paperw16838\\paperh11906\\landscape" : "\\paperw11906\\paperh16838") +
-             "\\margl1133\\margr1133\\margt1000\\margb1000" + (liggend ? "\\lndscpsxn" : "") + "\\f0\\fs24\r\n";
+             "\\margl1133\\margr1133\\margt1000\\margb1000" + (liggend ? "\\lndscpsxn" : "") + (kijk ? "\\f0\\fs28\r\n" : "\\f0\\fs24\r\n");
+  if (kijk) {
+    for (auto &b : boek) {
+      auto d = drukregels(b, als_boek);
+      for (size_t k = 0, e; k < d.size(); k = e) {
+        for (e = k; e < d.size() && d[e].vak == d[k].vak;) e++;
+        s += rtf_vak(d, k, e, als_boek, false) + "\\par\r\n";
+      }
+    }
+    return s + "}";
+  }
   for (size_t i = 0; i < boek.size(); i++) {
     if (i) s += "\\pard\\page\r\n";
     auto d = drukregels(boek[i], als_boek);
@@ -935,7 +946,31 @@ static bool pak_uit(const string &s, vector<Blad> &v) {
 
 // ---------------------------------------------------------------- een heel boek
 
-struct Uitslag { bool gestopt = false; int mislukt = 0; wstring boek, nu; };
+static float zekerheid(const vector<Blad> &v) {  // gemiddeld per letter
+  double som = 0, n = 0;
+  for (auto &b : v) for (auto &a : b) for (auto &r : a) for (auto &w : r) som += w.z * w.t.size(), n += w.t.size();
+  return n ? float(som / n) : 0;
+}
+
+struct Kijkje { Beeld scan; string nu, boek; };  // een scan met zijn tekst, voor het voorbeeldvenster
+struct Uitslag { bool gestopt = false; int mislukt = 0; wstring boek, nu; vector<Kijkje> kijkjes; };
+
+// Kleiner beeld voor op het scherm; gemiddelde van de punten, zodat dunne letters blijven staan.
+static void verklein(Beeld &im, int max_h) {
+  const int f = (im.h + max_h - 1) / max_h;
+  if (f < 2) return;
+  Beeld k;
+  k.b = im.b / f;
+  k.h = im.h / f;
+  k.px.resize(size_t(k.b) * k.h);
+  for (int y = 0; y < k.h; y++)
+    for (int x = 0; x < k.b; x++) {
+      int som = 0;
+      for (int j = 0; j < f; j++) for (int i = 0; i < f; i++) som += im.px[size_t(y * f + j) * im.b + x * f + i];
+      k.px[size_t(y) * k.b + x] = uint8_t(som / (f * f));
+    }
+  im = std::move(k);
+}
 
 static wstring sleutel(const vector<wstring> &bestanden) {
   uint64_t h = 1469598103934665603ull;
@@ -978,7 +1013,7 @@ static Uitslag verwerk(const vector<wstring> &bestanden, bool proef, const wstri
     throw Fout{L"Er ontbreekt een onderdeel. Installeer Boekletter opnieuw."};
 
   SHCreateDirectoryExW(nullptr, uitmap.c_str(), nullptr);
-  wstring werk = speciale_map(CSIDL_LOCAL_APPDATA) + L"\\Boekletter-werk\\3-" + sleutel(bestanden);
+  wstring werk = speciale_map(CSIDL_LOCAL_APPDATA) + L"\\Boekletter-werk\\4-" + sleutel(bestanden);
   SHCreateDirectoryExW(nullptr, werk.c_str(), nullptr);
 
   auto start_lezer = [](const string &m) {
@@ -1006,7 +1041,6 @@ static Uitslag verwerk(const vector<wstring> &bestanden, bool proef, const wstri
       }
     if (punt[1] > punt[0]) soort = L'r', model.swap(ander);
   }
-  ander = string();
 
   auto cache = [&](size_t i) { return werk + L"\\" + soort + std::to_wstring(i) + L".txt"; };
   vector<vector<Blad>> res(pag.size());
@@ -1015,7 +1049,7 @@ static Uitslag verwerk(const vector<wstring> &bestanden, bool proef, const wstri
   std::atomic<bool> stuk{false};
   auto arbeid = [&] {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    std::unique_ptr<tesseract::TessBaseAPI> api;
+    std::unique_ptr<tesseract::TessBaseAPI> api, tweede;
     for (size_t i; !stop && !stuk && (i = volgende++) < pag.size();) {
       string s;
       if (!(lees_bestand(cache(i), s) && pak_uit(s, res[i]))) {
@@ -1027,8 +1061,21 @@ static Uitslag verwerk(const vector<wstring> &bestanden, bool proef, const wstri
           int m = snede(im);
           auto begin = veeg_beginletters(im);
           knip_regels_los(im);
-          if (m) res[i].push_back(herken(*api, im, 0, m, stop, begin));
-          if (!stop) res[i].push_back(herken(*api, im, m, im.b, stop, begin));
+          auto lees = [&](tesseract::TessBaseAPI &a) {
+            vector<Blad> v;
+            if (m) v.push_back(herken(a, im, 0, m, stop, begin));
+            if (!stop) v.push_back(herken(a, im, m, im.b, stop, begin));
+            return v;
+          };
+          res[i] = lees(*api);
+          // Een voorwoord of Latijns stuk staat vaak in een andere letter dan de rest van het boek.
+          // Bij twijfel de bladzijde ook met het andere leesmodel lezen en het zekerste houden.
+          const float z = zekerheid(res[i]);
+          if (!stop && z > 0 && z < 87) {
+            if (!tweede) tweede = start_lezer(ander);
+            auto v = lees(*tweede);
+            if (!stop && zekerheid(v) > z) res[i] = std::move(v);
+          }
           if (stop) return;
           schrijf_bestand(cache(i), pak_in(res[i]));
           nieuw++;
@@ -1057,6 +1104,27 @@ static Uitslag verwerk(const vector<wstring> &bestanden, bool proef, const wstri
   for (auto &r : res) for (auto &b : r) {
     b.rechts = r.size() == 2 && &b == &r[1];
     nabewerken(b); nu.push_back(hertaal(b, sp)); boek.push_back(std::move(b)); }
+  if (proef) {
+    size_t p = 0;
+    for (size_t i = 0; i < pag.size(); i++) {
+      vector<Blad> n(nu.begin() + p, nu.begin() + p + res[i].size()), o(boek.begin() + p, boek.begin() + p + res[i].size());
+      p += res[i].size();
+      Kijkje k;
+      try { if (lees_pagina(pag[i], k.scan)) verklein(k.scan, 2600); } catch (...) { k.scan = Beeld(); }
+      // Een bitmap van Windows wil regels van een veelvoud van 4 punten.
+      if (int over = k.scan.b % 4) {
+        Beeld q;
+        q.b = k.scan.b - over;
+        q.h = k.scan.h;
+        q.px.resize(size_t(q.b) * q.h);
+        for (int y = 0; y < q.h; y++) std::copy_n(&k.scan.px[size_t(y) * k.scan.b], q.b, &q.px[size_t(y) * q.b]);
+        k.scan = std::move(q);
+      }
+      k.nu = naar_rtf(n, false, true);
+      k.boek = naar_rtf(o, true, true);
+      u.kijkjes.push_back(std::move(k));
+    }
+  }
   wchar_t kaal[MAX_PATH];
   lstrcpynW(kaal, PathFindFileNameW(bestanden[0].c_str()), MAX_PATH);
   PathRemoveExtensionW(kaal);
@@ -1110,7 +1178,7 @@ static void schakel() {
   EnableWindow(proefvak, !bezig && !bijwerken);
   EnableWindow(andere_map, !bezig && !bijwerken);
   EnableWindow(zet, !bijwerken && !gekozen.empty() && !(bezig && stop));
-  SetWindowTextW(zet, bezig ? L"Stoppen" : L"2.  Zet om naar tekst");
+  SetWindowTextW(zet, bezig ? L"Stoppen" : Button_GetCheck(proefvak) == BST_CHECKED ? L"2.  Bekijk een voorbeeld" : L"2.  Zet om naar tekst");
   bool er = !bezig && !laatste.nu.empty();
   EnableWindow(open_nu, er);
   EnableWindow(open_boek, er);
@@ -1236,7 +1304,7 @@ static void kies_boek() {
 }
 
 static void vraag_update() {
-  if (bezig || bijwerken) { nieuw_wacht = true; return; }
+  if (bezig || bijwerken || !IsWindowEnabled(hoofd)) { nieuw_wacht = true; return; }
   nieuw_wacht = false;
   const TASKDIALOG_BUTTON knop[] = {{IDYES, L"Nu bijwerken\nDit duurt ongeveer een minuut. Uw teksten blijven bewaard."},
                                     {IDNO, L"Later\nDe volgende keer wordt het opnieuw gevraagd."}};
@@ -1323,6 +1391,8 @@ static void stap(int k, int nieuw, int t) {
   zeg(s);
 }
 
+#include "voorbeeld.h"
+
 static void klaar() {
   if (werker.joinable()) werker.join();
   SetThreadExecutionState(ES_CONTINUOUS);
@@ -1341,6 +1411,8 @@ static void klaar() {
     MessageBeep(MB_OK);
     if (GetForegroundWindow() != hoofd) FlashWindow(hoofd, TRUE);
     SetFocus(open_nu);
+    if (!laatste.kijkjes.empty()) open_voorbeeld(std::move(laatste.kijkjes));
+    laatste.kijkjes.clear();
   }
   if (nieuw_wacht) PostMessageW(hoofd, WM_NIEUW, 0, 0);
 }
@@ -1391,6 +1463,7 @@ static LRESULT CALLBACK venster(HWND w, UINT m, WPARAM a, LPARAM l) {
         }
         case KIES: kies_boek(); break;
         case ANDERE_MAP: kies_map(); break;
+        case PROEFVAK: schakel(); break;
         case ZET: begin(); break;
         case OPEN_NU: open(laatste.nu); break;
         case OPEN_BOEK: open(laatste.boek); break;
@@ -1484,7 +1557,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR, int) {
   }).detach();
   MSG m;
   while (GetMessageW(&m, nullptr, 0, 0) > 0)
-    if (!IsDialogMessageW(w, &m)) {
+    if (!IsDialogMessageW(voorbeeld ? voorbeeld : w, &m)) {
       TranslateMessage(&m);
       DispatchMessageW(&m);
     }

@@ -30,6 +30,7 @@ Op Ubuntu 24.04 (ook in WSL):
 | Map | Inhoud |
 | --- | --- |
 | `src/main.cpp` | venster, scans lezen, kolommen, tekst wegschrijven |
+| `src/voorbeeld.h` | voorbeeldvenster: scan en tekst naast elkaar |
 | `src/spelling.h` | oude spelling naar hedendaagse spelling, met regels en woordenlijst |
 | `src/update.h` | nieuwe versie zoeken en ophalen |
 | `data/` | leesmodellen, woordenlijst, handleiding en licenties |
