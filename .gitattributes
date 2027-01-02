@@ -6,3 +6,4 @@
 data/woorden.txt -text
 data/handleiding.txt -text
 data/licenties.txt -text
+*.pdf binary

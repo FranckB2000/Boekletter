@@ -10,6 +10,10 @@ Voor Windows 7 en nieuwer, ook 32-bit. Alles gebeurt op de eigen pc.
 Download [Boekletter-Setup.exe](https://github.com/FranckB2000/Boekletter/releases/latest/download/Boekletter-Setup.exe) en dubbelklik erop.
 Verder is er niets nodig. Toont Windows een blauw scherm, klik dan op **Meer informatie** en **Toch uitvoeren**.
 
+## Handleiding
+
+[Handleiding.pdf](https://github.com/FranckB2000/Boekletter/raw/main/Handleiding.pdf): één A4 met grote letters, om af te drukken.
+
 ## Een nieuwe versie uitbrengen
 
 1. Pas de code aan.
