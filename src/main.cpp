@@ -50,7 +50,7 @@ static const wchar_t *NAAM = L"Boekletter";
 static const int DPI = 300, MAX_ZIJDE = 5000, PROEF = 5;
 static const float TWIJFEL = 60;  // minder zeker dan dit: rood in het rtf-bestand
 
-struct Fout { wstring tekst; };
+struct Fout { wstring tekst; bool overal = false; };  // overal: geldt voor elk boek, dus stoppen
 
 static wstring breed(const string &s) {
   int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
@@ -241,7 +241,8 @@ static bool lees_pagina(const Pagina &p, Beeld &uit) {
   static const RotateFlipType T[9] = {RotateNoneFlipNone, RotateNoneFlipNone, RotateNoneFlipX,
       Rotate180FlipNone, RotateNoneFlipY, Rotate90FlipX, Rotate90FlipNone, Rotate270FlipX, Rotate270FlipNone};
   if (int o = jpeg_stand(p.pad)) im.RotateFlip(T[o]);  // gedraaide telefoonfoto
-  double s = min(1.0, double(MAX_ZIJDE) / max(im.GetWidth(), im.GetHeight()));
+  const int lang = max(im.GetWidth(), im.GetHeight());
+  double s = lang < 1700 ? 2.0 : min(1.0, double(MAX_ZIJDE) / lang);  // een kleine scan eerst vergroten
   uit.b = max(1, int(im.GetWidth() * s));
   uit.h = max(1, int(im.GetHeight() * s));
   Bitmap rgb(uit.b, uit.h, PixelFormat24bppRGB);
@@ -249,7 +250,7 @@ static bool lees_pagina(const Pagina &p, Beeld &uit) {
   {
     Graphics g(&rgb);
     g.Clear(Color(255, 255, 255));
-    if (s < 1) g.SetInterpolationMode(InterpolationModeHighQualityBilinear);
+    if (s != 1) g.SetInterpolationMode(s < 1 ? InterpolationModeHighQualityBilinear : InterpolationModeHighQualityBicubic);
     if (g.DrawImage(&im, Rect(0, 0, uit.b, uit.h), 0, 0, im.GetWidth(), im.GetHeight(), UnitPixel) != Ok) return false;
   }
   BitmapData d;
@@ -263,6 +264,92 @@ static bool lees_pagina(const Pagina &p, Beeld &uit) {
   }
   rgb.UnlockBits(&d);
   return true;
+}
+
+// Donkere randen, vergeeld papier, schaduw bij de vouw: maak het papier overal even wit.
+static void maak_wit(Beeld &im) {
+  const int V = 64, bb = (im.b + V - 1) / V, hh = (im.h + V - 1) / V;
+  if (bb < 3 || hh < 3) return;
+  vector<int> g(size_t(bb) * hh);
+  int laagst = 255;
+  for (int y = 0; y < hh; y++)
+    for (int x = 0; x < bb; x++) {
+      int t[256] = {}, n = 0;
+      for (int j = y * V; j < min(im.h, (y + 1) * V); j += 2)
+        for (int i = x * V; i < min(im.b, (x + 1) * V); i += 2) t[im.px[size_t(j) * im.b + i]]++, n++;
+      int k = 255, som = 0;
+      while (k > 0 && (som += t[k]) < n * 15 / 100) k--;  // lichtste deel van het vak is papier
+      g[size_t(y) * bb + x] = k;
+    }
+  // Een vak vol inkt neemt de tint van zijn buren over.
+  vector<int> f(g.size());
+  for (int y = 0; y < hh; y++)
+    for (int x = 0; x < bb; x++) {
+      int m = 0;
+      for (int j = max(0, y - 1); j <= min(hh - 1, y + 1); j++) for (int i = max(0, x - 1); i <= min(bb - 1, x + 1); i++) m = max(m, g[size_t(j) * bb + i]);
+      const int eigen = g[size_t(y) * bb + x];
+      f[size_t(y) * bb + x] = max(60, eigen < m * 7 / 10 ? m : eigen);
+      laagst = min(laagst, f[size_t(y) * bb + x]);
+    }
+  if (laagst >= 215) return;  // al licht genoeg
+  for (int y = 0; y < im.h; y++) {
+    const double v = min(hh - 1.0, max(0.0, (y + .5) / V - .5));
+    const int y0 = int(v), y1 = min(hh - 1, y0 + 1);
+    const double fy = v - y0;
+    for (int x = 0; x < im.b; x++) {
+      const double u = min(bb - 1.0, max(0.0, (x + .5) / V - .5));
+      const int x0 = int(u), x1 = min(bb - 1, x0 + 1);
+      const double fx = u - x0;
+      const double w = (f[size_t(y0) * bb + x0] * (1 - fx) + f[size_t(y0) * bb + x1] * fx) * (1 - fy) +
+                       (f[size_t(y1) * bb + x0] * (1 - fx) + f[size_t(y1) * bb + x1] * fx) * fy;
+      uint8_t &p = im.px[size_t(y) * im.b + x];
+      p = uint8_t(min(255.0, p * 250.0 / w));
+    }
+  }
+}
+
+// Een scheef ingelegde bladzijde rechtzetten.
+static void zet_recht(Beeld &im) {
+  PIX *p = pixCreate(im.b, im.h, 1);
+  if (!p) return;
+  l_uint32 *d = pixGetData(p);
+  const int wpl = pixGetWpl(p);
+  for (int y = 0; y < im.h; y++)
+    for (int x = 0; x < im.b; x++)
+      if (im.px[size_t(y) * im.b + x] < 128) SET_DATA_BIT(d + ptrdiff_t(y) * wpl, x);
+  l_float32 hoek = 0, zeker = 0;
+  const bool fout = pixFindSkew(p, &hoek, &zeker) != 0;
+  pixDestroy(&p);
+  if (fout || zeker < 3 || fabs(hoek) < .5 || fabs(hoek) > 7) return;
+  const double a = hoek * 3.14159265358979 / 180, c = cos(a), q = sin(a), mx = im.b / 2.0, my = im.h / 2.0;
+  Beeld uit;
+  uit.b = im.b;
+  uit.h = im.h;
+  uit.px.assign(im.px.size(), 255);
+  for (int y = 0; y < im.h; y++)
+    for (int x = 0; x < im.b; x++) {
+      const double u = (x - mx) * c + (y - my) * q + mx, v = -(x - mx) * q + (y - my) * c + my;
+      if (u < 0 || v < 0 || u >= im.b - 1 || v >= im.h - 1) continue;
+      const int i = int(u), j = int(v);
+      const double fx = u - i, fy = v - j;
+      const uint8_t *k = &im.px[size_t(j) * im.b + i], *l = k + im.b;
+      uit.px[size_t(y) * im.b + x] = uint8_t((k[0] * (1 - fx) + k[1] * fx) * (1 - fy) + (l[0] * (1 - fx) + l[1] * fx) * fy + .5);
+    }
+  im = std::move(uit);
+}
+
+static Beeld gedraaid(const Beeld &im, int kwart) {  // kwartslagen met de klok mee
+  Beeld u;
+  u.b = kwart & 1 ? im.h : im.b;
+  u.h = kwart & 1 ? im.b : im.h;
+  u.px.resize(im.px.size());
+  for (int y = 0; y < u.h; y++)
+    for (int x = 0; x < u.b; x++) {
+      const int i = kwart == 1 ? y : kwart == 2 ? im.b - 1 - x : im.b - 1 - y;
+      const int j = kwart == 1 ? im.h - 1 - x : kwart == 2 ? im.h - 1 - y : x;
+      u.px[size_t(y) * u.b + x] = im.px[size_t(j) * im.b + i];
+    }
+  return u;
 }
 
 // Een versierde beginletter is een plaatje en stoort het lezen van de regels ernaast.
@@ -442,6 +529,7 @@ struct Woord {
   float z;        // zekerheid 0-100
   int breuk = 0;  // in het boek na zoveel letters afgebroken
   int vak = 0;    // vak waar de rest van het afgebroken woord staat
+  string bron;    // het woord zoals in het boek, kleine letters (alleen in de tekst van nu)
   bool los = false;  // het streepje was een vlek: twee woorden, gewoon een nieuwe regel
 };
 // Vak: 3 per strook van de bladzijde; +0 hele breedte, +1 linkerkolom, +2 rechterkolom.
@@ -774,7 +862,7 @@ static Blad hertaal(Blad &boek, Spelling &sp) {
           nieuw += voor + (naam ? kaal : als(kaal, breed(n)));
           bekend &= k == 2;
           letters += (int)kaal.size();
-          if (k == 1 || (!k && !naam)) z = min(z, 50.f);
+          if (k == 1 || (!k && !naam && !sp.vaak(smal(klein(kaal))))) z = min(z, 50.f);
         }
         // Staat het woord gewoon in de woordenlijst, dan is het bijna altijd goed gelezen.
         if (bekend && z >= (letters > 3 ? 25 : 40)) z = max(z, 70.f);
@@ -799,7 +887,11 @@ static Blad hertaal(Blad &boek, Spelling &sp) {
         }
         bool los = nieuw.find_first_not_of(L",;:.!?") == wstring::npos;  // "is /" wordt "is,"
         if (los && !doel.empty()) doel.back().t += nieuw;
-        else doel.push_back({nieuw, min(z, gok)});
+        else {
+          doel.push_back({nieuw, min(z, gok)});
+          auto st = stukken(w.t);
+          for (auto &q : st) if (IsCharAlphaW(q[0])) { doel.back().bron = smal(klein(q)); break; }
+        }
       }
     }
   }
@@ -943,6 +1035,8 @@ static string naar_rtf(const vector<Blad> &boek, bool als_boek, bool kijk = fals
   return s + "}";
 }
 
+#include "leesbaar.h"
+
 // Tussenstand per scan: 'P' bladzijde, 'A' alinea, 'R' regel, anders "zekerheid<tab>woord".
 static string pak_in(const vector<Blad> &v) {
   string s = "BL2\n";
@@ -988,8 +1082,14 @@ static float zekerheid(const vector<Blad> &v) {  // gemiddeld per letter
   return n ? float(som / n) : 0;
 }
 
-struct Kijkje { Beeld scan; string nu, boek; };  // een scan met zijn tekst, voor het voorbeeldvenster
-struct Uitslag { bool gestopt = false; int mislukt = 0; wstring boek, nu; vector<Kijkje> kijkjes; };
+static double inkt(const Beeld &im) {
+  size_t n = 0, t = 0;
+  for (size_t i = 0; i < im.px.size(); i += 13) n += im.px[i] < 110, t++;
+  return t ? double(n) / t : 0;
+}
+
+struct Kijkje { Beeld scan; string lees, nu, boek; };  // een scan met zijn tekst, voor het voorbeeldvenster
+struct Uitslag { bool gestopt = false; int mislukt = 0; wstring lees, boek, nu, map; vector<Kijkje> kijkjes; size_t scans = 0, woorden = 0, rood = 0; };
 
 // Kleiner beeld voor op het scherm; gemiddelde van de punten, zodat dunne letters blijven staan.
 static void verklein(Beeld &im, int max_h) {
@@ -1041,15 +1141,15 @@ static Uitslag verwerk(const vector<wstring> &bestanden, bool proef, const wstri
   string ander;
   if (!lees_bestand(programmamap() + L"\\gotisch.traineddata", model) ||
       !lees_bestand(programmamap() + L"\\romein.traineddata", ander))
-    throw Fout{L"Er ontbreekt een onderdeel. Installeer Boekletter opnieuw."};
+    throw Fout{L"Er ontbreekt een onderdeel. Installeer Boekletter opnieuw.", true};
 
   string woorden;
   Spelling sp;
   if (!lees_bestand(programmamap() + L"\\woorden.txt", woorden) || !sp.laad(std::move(woorden)))
-    throw Fout{L"Er ontbreekt een onderdeel. Installeer Boekletter opnieuw."};
+    throw Fout{L"Er ontbreekt een onderdeel. Installeer Boekletter opnieuw.", true};
 
   SHCreateDirectoryExW(nullptr, uitmap.c_str(), nullptr);
-  wstring werk = speciale_map(CSIDL_LOCAL_APPDATA) + L"\\Boekletter-werk\\4-" + sleutel(bestanden);
+  wstring werk = speciale_map(CSIDL_LOCAL_APPDATA) + L"\\Boekletter-werk\\5-" + sleutel(bestanden);
   SHCreateDirectoryExW(nullptr, werk.c_str(), nullptr);
 
   auto start_lezer = [](const string &m) {
@@ -1070,6 +1170,7 @@ static Uitslag verwerk(const vector<wstring> &bestanden, bool proef, const wstri
       if (k > 1 && i == pag.size() * (k - 1) / 4) continue;
       Beeld im;
       try { if (!lees_pagina(pag[i], im)) continue; } catch (const std::bad_alloc &) { continue; }
+      maak_wit(im);
       int m = snede(im);
       RECT g{m, im.h * 45 / 100, im.b, im.h * 75 / 100};
       for (int j = 0; j < 2; j++)
@@ -1094,23 +1195,49 @@ static Uitslag verwerk(const vector<wstring> &bestanden, bool proef, const wstri
           if (!api) api = start_lezer(model);
           Beeld im;
           if (!lees_pagina(pag[i], im)) throw Fout{L""};
-          int m = snede(im);
-          auto begin = veeg_beginletters(im);
-          knip_regels_los(im);
-          auto lees = [&](tesseract::TessBaseAPI &a) {
-            vector<Blad> v;
-            if (m) v.push_back(herken(a, im, 0, m, stop, begin));
-            if (!stop) v.push_back(herken(a, im, m, im.b, stop, begin));
-            return v;
+          maak_wit(im);
+          auto lees_zo = [&](const Beeld &bron) {
+            Beeld im = bron;
+            zet_recht(im);
+            int m = snede(im);
+            auto begin = veeg_beginletters(im);
+            knip_regels_los(im);
+            auto lees = [&](tesseract::TessBaseAPI &a) {
+              vector<Blad> v;
+              if (m) v.push_back(herken(a, im, 0, m, stop, begin));
+              if (!stop) v.push_back(herken(a, im, m, im.b, stop, begin));
+              return v;
+            };
+            auto r = lees(*api);
+            // Een voorwoord of Latijns stuk staat vaak in een andere letter dan de rest van het boek.
+            // Bij twijfel de bladzijde ook met het andere leesmodel lezen en het zekerste houden.
+            const float z = zekerheid(r);
+            if (!stop && z > 0 && z < 87) {
+              if (!tweede) tweede = start_lezer(ander);
+              auto v = lees(*tweede);
+              if (!stop && zekerheid(v) > z) r = std::move(v);
+            }
+            return r;
           };
-          res[i] = lees(*api);
-          // Een voorwoord of Latijns stuk staat vaak in een andere letter dan de rest van het boek.
-          // Bij twijfel de bladzijde ook met het andere leesmodel lezen en het zekerste houden.
+          res[i] = lees_zo(im);
+          // Onleesbaar, maar wel vol inkt? Dan ligt de scan misschien op zijn kant of op zijn kop.
           const float z = zekerheid(res[i]);
-          if (!stop && z > 0 && z < 87) {
-            if (!tweede) tweede = start_lezer(ander);
-            auto v = lees(*tweede);
-            if (!stop && zekerheid(v) > z) res[i] = std::move(v);
+          if (!stop && z < 70 && inkt(im) > .01) {
+            int beste = 0;
+            float top = z + 8;
+            for (int k : {2, 1, 3}) {
+              if (stop) break;
+              Beeld d = gedraaid(im, k);
+              api->SetPageSegMode(tesseract::PSM_SINGLE_BLOCK);  // AUTO leest ook tekst op zijn kant en zou elke stand goedkeuren
+              RECT g{d.b / 5, d.h * 3 / 10, d.b * 4 / 5, d.h * 6 / 10};
+              Blad b = herken_deel(*api, d, g, stop);
+              const float q = zekerheid({b});
+              if (q > top) top = q, beste = k;
+            }
+            if (beste && !stop) {
+              auto v = lees_zo(gedraaid(im, beste));
+              if (!stop && zekerheid(v) > z) res[i] = std::move(v);
+            }
           }
           if (stop) return;
           schrijf_bestand(cache(i), pak_in(res[i]));
@@ -1139,7 +1266,14 @@ static Uitslag verwerk(const vector<wstring> &bestanden, bool proef, const wstri
   vector<Blad> boek, nu;
   for (auto &r : res) for (auto &b : r) {
     b.rechts = r.size() == 2 && &b == &r[1];
-    nabewerken(b); nu.push_back(hertaal(b, sp)); boek.push_back(std::move(b)); }
+    nabewerken(b);
+    for (auto &a : b) for (auto &q : a) for (auto &w : woorden_van(q)) sp.boekwoorden[w]++;
+    boek.push_back(std::move(b));
+  }
+  for (auto &b : boek) nu.push_back(hertaal(b, sp));
+  for (auto &b : nu) for (auto &a : b) for (auto &q : a) for (auto &w : q) u.woorden++, u.rood += w.z < TWIJFEL;
+  u.scans = pag.size();
+  const Leesbaar leesbaar(sp);
   if (proef) {
     size_t p = 0;
     for (size_t i = 0; i < pag.size(); i++) {
@@ -1156,6 +1290,7 @@ static Uitslag verwerk(const vector<wstring> &bestanden, bool proef, const wstri
         for (int y = 0; y < q.h; y++) std::copy_n(&k.scan.px[size_t(y) * k.scan.b], q.b, &q.px[size_t(y) * q.b]);
         k.scan = std::move(q);
       }
+      k.lees = leesbaar_rtf(leesbaar.boek(n), true);
       k.nu = naar_rtf(n, false, true);
       k.boek = naar_rtf(o, true, true);
       u.kijkjes.push_back(std::move(k));
@@ -1164,21 +1299,23 @@ static Uitslag verwerk(const vector<wstring> &bestanden, bool proef, const wstri
   wchar_t kaal[MAX_PATH];
   lstrcpynW(kaal, PathFindFileNameW(bestanden[0].c_str()), MAX_PATH);
   PathRemoveExtensionW(kaal);
-  wstring basis = uitmap + L"\\" + kaal + (proef ? L" - proef" : L""), doel = basis;
-  // Nooit een vorig resultaat overschrijven: daar kan al in verbeterd zijn.
-  const wchar_t *B = L" - zoals in het boek", *N = L" - nu";
-  auto bezet = [&] {
-    for (auto t : {B, N}) for (auto e : {L".txt", L".rtf"}) if (bestaat(doel + t + e)) return true;
-    return false;
-  };
-  for (int k = 2; bezet(); k++) doel = basis + L" (" + std::to_wstring(k) + L")";
-  u.boek = doel + B + L".rtf";
-  u.nu = doel + N + L".rtf";
+  // Elk boek een eigen map. Nooit een vorig resultaat overschrijven: daar kan al in verbeterd zijn.
+  const wstring naam = wstring(kaal) + (proef ? L" - proef" : L""), basis = uitmap + L"\\" + naam;
+  u.map = basis;
+  for (int k = 2; bestaat(u.map); k++) u.map = basis + L" (" + std::to_wstring(k) + L")";
+  SHCreateDirectoryExW(nullptr, u.map.c_str(), nullptr);
+  const wstring doel = u.map + L"\\" + naam;
+  u.lees = doel + L" - leesbaar.rtf";
+  u.boek = doel + L" - zoals in het boek.rtf";
+  u.nu = doel + L" - spelling van nu.rtf";
   u.mislukt = mislukt;
-  if (!schrijf_bestand(u.boek, naar_rtf(boek, true)) || !schrijf_bestand(doel + B + L".txt", naar_txt(boek, true)) ||
-      !schrijf_bestand(u.nu, naar_rtf(nu, false)) || !schrijf_bestand(doel + N + L".txt", naar_txt(nu, false)))
+  const auto tekst = leesbaar.boek(nu);
+  auto txt = [](wstring p) { return p.replace(p.size() - 3, 3, L"txt"); };
+  if (!schrijf_bestand(u.lees, leesbaar_rtf(tekst)) || !schrijf_bestand(txt(u.lees), leesbaar_txt(tekst)) ||
+      !schrijf_bestand(u.boek, naar_rtf(boek, true)) || !schrijf_bestand(txt(u.boek), naar_txt(boek, true)) ||
+      !schrijf_bestand(u.nu, naar_rtf(nu, false)) || !schrijf_bestand(txt(u.nu), naar_txt(nu, false)))
     throw Fout{L"Het resultaat kan niet bewaard worden in:\n\n" + uitmap + L"\n\nIs de schijf vol, of is de USB-stick eruit? Kies anders een andere map en klik weer op knop 2; "
-               L"het lezen hoeft dan niet opnieuw."};
+               L"het lezen hoeft dan niet opnieuw.", true};
   if (!proef) {
     for (size_t i = 0; i < pag.size(); i++) DeleteFileW(cache(i).c_str());
     RemoveDirectoryW(werk.c_str());
@@ -1186,21 +1323,90 @@ static Uitslag verwerk(const vector<wstring> &bestanden, bool proef, const wstri
   return u;
 }
 
+// ---------------------------------------------------------------- veel boeken achter elkaar
+
+struct Oogst {
+  Uitslag laatste;               // van het laatst gelukte boek
+  int klaar = 0, al_klaar = 0, mislukt = 0;
+  bool gestopt = false;
+  wstring fouten;
+};
+
+static wstring werkmap() { return speciale_map(CSIDL_LOCAL_APPDATA) + L"\\Boekletter-werk"; }
+
+// Een regel per boek, zodat de uitgever ziet welke boeken extra nakijken nodig hebben.
+static void noteer(const wstring &uitmap, const wstring &regel) {
+  HANDLE h = CreateFileW((uitmap + L"\\Overzicht.txt").c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, 0, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return;
+  string s = (GetLastError() == ERROR_ALREADY_EXISTS ? "" : "\xEF\xBB\xBF") + smal(regel) + "\r\n";
+  DWORD k;
+  WriteFile(h, s.data(), (DWORD)s.size(), &k, nullptr);
+  CloseHandle(h);
+}
+
+template <class B, class V>
+static Oogst verwerk_alles(const vector<vector<wstring>> &boeken, bool proef, const wstring &uitmap,
+                           const std::atomic<bool> &stop, B nieuw_boek, V voortgang) {
+  Oogst o;
+  const bool veel = boeken.size() > 1 && !proef;
+  SHCreateDirectoryExW(nullptr, werkmap().c_str(), nullptr);
+  for (size_t i = 0; i < boeken.size() && !stop; i++) {
+    const wstring naam = PathFindFileNameW(boeken[i][0].c_str()), s = sleutel(boeken[i]);
+    const wstring af = werkmap() + L"\\af-" + s + L".txt", poging = werkmap() + L"\\poging-" + s + L".txt";
+    string t;
+    if (veel && lees_bestand(af, t) && bestaat(breed(t))) { o.al_klaar++; continue; }
+    // Viel het programma al twee keer om op dit boek, sla het dan over zodat de rest doorgaat.
+    t.clear();
+    if (veel && lees_bestand(poging, t) && t.size() >= 2) {
+      o.mislukt++;
+      o.fouten += L"\n" + naam;
+      DeleteFileW(poging.c_str());
+      noteer(uitmap, naam + L": overgeslagen, het programma liep hier twee keer op vast");
+      continue;
+    }
+    if (veel) schrijf_bestand(poging, t + "x");
+    nieuw_boek((int)i + 1, (int)boeken.size());
+    try {
+      Uitslag u = verwerk(boeken[i], proef, uitmap, stop, voortgang);
+      DeleteFileW(poging.c_str());
+      if (u.gestopt) { o.gestopt = true; break; }
+      o.klaar++;
+      if (!proef) {
+        schrijf_bestand(af, smal(u.lees));
+        noteer(uitmap, naam + L": " + std::to_wstring(u.scans) + L" scans, " + std::to_wstring(u.woorden ? u.rood * 100 / u.woorden : 0) +
+                           L"% onzekere woorden" + (u.mislukt ? L", " + std::to_wstring(u.mislukt) + L" scans niet gelezen" : L""));
+      }
+      o.laatste = std::move(u);
+    } catch (const Fout &f) {
+      DeleteFileW(poging.c_str());
+      if (!veel || f.overal) throw;
+      o.mislukt++;
+      o.fouten += L"\n" + naam;
+      noteer(uitmap, naam + L": niet gelukt, het bestand kan niet geopend worden");
+    }
+    if (proef) break;  // een voorbeeld van het eerste boek is genoeg
+  }
+  if (stop) o.gestopt = true;
+  return o;
+}
+
 // ---------------------------------------------------------------- venster
 
-enum { KIES = 101, PROEFVAK, ZET, OPEN_NU, OPEN_BOEK, OPEN_MAP, ANDERE_MAP };
+enum { KIES = 101, PROEFVAK, ZET, OPEN_LEES, OPEN_NU, OPEN_BOEK, OPEN_MAP, ANDERE_MAP };
 enum { WM_STAP = WM_APP + 1, WM_KLAAR, WM_NIEUW, WM_OPGEHAALD, WM_HAALT };
 
-static HWND opslaan, andere_map, hoofd, kopje, kies, keuze, proefvak, zet, balk, status, open_nu, open_boek, open_map;
+static HWND opslaan, andere_map, hoofd, kopje, kies, keuze, proefvak, zet, balk, status, open_lees, open_nu, open_boek, open_map;
 static HFONT gewoon, groot;
-static vector<wstring> gekozen;
+static vector<vector<wstring>> gekozen;  // elk boek is een pdf, of een rij foto's
+static std::atomic<int> boek_nr{1}, boek_tal{1};
+static Oogst oogst;
 static std::atomic<bool> stop{false};
 static bool bezig = false, wil_sluiten = false;
 static bool bijwerken = false;     // er wordt een nieuwe versie opgehaald
 static bool nieuw_wacht = false;   // gevonden terwijl er een boek gelezen werd
 static update::Nieuw nieuwe;       // geschreven voor WM_NIEUW, daarna alleen gelezen
 static wstring nieuwe_setup;
-static DWORD begin_tijd;
+static std::atomic<DWORD> begin_tijd;
 static Uitslag laatste;
 static wstring laatste_fout, uitmap;
 static std::thread werker;
@@ -1216,6 +1422,7 @@ static void schakel() {
   EnableWindow(zet, !bijwerken && !gekozen.empty() && !(bezig && stop));
   SetWindowTextW(zet, bezig ? L"Stoppen" : Button_GetCheck(proefvak) == BST_CHECKED ? L"2.  Bekijk een voorbeeld" : L"2.  Zet om naar tekst");
   bool er = !bezig && !laatste.nu.empty();
+  EnableWindow(open_lees, er);
   EnableWindow(open_nu, er);
   EnableWindow(open_boek, er);
 }
@@ -1305,10 +1512,17 @@ static void stel_in(vector<wstring> v) {
     return;
   }
   std::sort(v.begin(), v.end(), [](const wstring &a, const wstring &b) { return StrCmpLogicalW(a.c_str(), b.c_str()) < 0; });
-  gekozen = v;
+  gekozen.clear();
+  vector<wstring> fotos;
+  for (auto &p : v) if (is_pdf(p)) gekozen.push_back({p}); else fotos.push_back(p);
+  if (!fotos.empty()) gekozen.push_back(fotos);
   laatste = Uitslag();
-  wstring t = PathFindFileNameW(v[0].c_str());
-  if (v.size() > 1) t += L"  en nog " + std::to_wstring(v.size() - 1) + L" (samen \x00e9\x00e9n boek)";
+  wstring t;
+  if (gekozen.size() > 1) t = std::to_wstring(gekozen.size()) + L" boeken gekozen";
+  else {
+    t = PathFindFileNameW(v[0].c_str());
+    if (v.size() > 1) t += L"  en nog " + std::to_wstring(v.size() - 1) + L" foto's (samen \x00e9\x00e9n boek)";
+  }
   SetWindowTextW(keuze, t.c_str());
   SendMessageW(balk, PBM_SETPOS, 0, 0);
   zeg(L"Klik nu op knop 2.");
@@ -1321,14 +1535,14 @@ static void kies_boek() {
   OPENFILENAMEW o{};
   o.lStructSize = sizeof o;
   o.hwndOwner = hoofd;
-  o.lpstrTitle = L"Kies het boek";
+  o.lpstrTitle = L"Kies een of meer boeken";
   o.lpstrFilter = L"Scans (pdf of foto's)\0*.pdf;*.jpg;*.jpeg;*.png;*.tif;*.tiff;*.bmp\0";
   o.lpstrFile = buf.data();
   o.nMaxFile = (DWORD)buf.size();
   o.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_ALLOWMULTISELECT | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
   if (!GetOpenFileNameW(&o)) {
     if (CommDlgExtendedError() == FNERR_BUFFERTOOSMALL)
-      MessageBoxW(hoofd, L"Dat zijn te veel foto's tegelijk. Kies er minder.", NAAM, MB_ICONINFORMATION);
+      MessageBoxW(hoofd, L"Dat zijn te veel bestanden tegelijk. Kies er minder.", NAAM, MB_ICONINFORMATION);
     return;
   }
   vector<wstring> v;
@@ -1398,13 +1612,19 @@ static void begin() {
   bezig = true;
   laatste = Uitslag();
   laatste_fout.clear();
+  oogst = Oogst();
+  boek_nr = boek_tal = 1;
   begin_tijd = GetTickCount();
   zeg(L"Het boek wordt geopend...");
   schakel();
   SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);  // pc niet laten slapen
   werker = std::thread([proef, v = gekozen] {
     try {
-      laatste = verwerk(v, proef, uitmap, stop, [](int k, int t, int nieuw) {
+      oogst = verwerk_alles(v, proef, uitmap, stop, [](int nr, int tal) {
+        boek_nr = nr;
+        boek_tal = tal;
+        begin_tijd = GetTickCount();
+      }, [](int k, int t, int nieuw) {
         PostMessageW(hoofd, WM_STAP, MAKEWPARAM(k, nieuw), t);
       });
     } catch (const Fout &f) { laatste_fout = f.tekst; }
@@ -1417,12 +1637,13 @@ static void stap(int k, int nieuw, int t) {
   SendMessageW(balk, PBM_SETRANGE32, 0, t);
   SendMessageW(balk, PBM_SETPOS, k, 0);
   if (stop) return;
-  wstring s = L"Bezig: " + std::to_wstring(k) + L" van " + std::to_wstring(t) + L" scans gelezen.";
+  wstring s = boek_tal > 1 ? L"Boek " + std::to_wstring(boek_nr) + L" van " + std::to_wstring(boek_tal) + L": " + std::to_wstring(k) + L" van " + std::to_wstring(t) + L" scans gelezen."
+                           : L"Bezig: " + std::to_wstring(k) + L" van " + std::to_wstring(t) + L" scans gelezen.";
   if (nieuw >= 3 && k < t) {
     int m = int((GetTickCount() - begin_tijd) / 60000.0 / nieuw * (t - k) + 0.5);
-    s += m < 1 ? L"\nNog minder dan een minuut."
-       : m < 90 ? L"\nNog ongeveer " + std::to_wstring(m) + (m == 1 ? L" minuut." : L" minuten.")
-                : L"\nNog ongeveer " + std::to_wstring((m + 30) / 60) + L" uur.";
+    s += m < 1 ? wstring(boek_tal > 1 ? L"\nDit boek nog" : L"\nNog") + L" minder dan een minuut."
+       : m < 90 ? wstring(boek_tal > 1 ? L"\nDit boek nog" : L"\nNog") + L" ongeveer " + std::to_wstring(m) + (m == 1 ? L" minuut." : L" minuten.")
+                : wstring(boek_tal > 1 ? L"\nDit boek nog" : L"\nNog") + L" ongeveer " + std::to_wstring((m + 30) / 60) + L" uur.";
   }
   zeg(s);
 }
@@ -1433,6 +1654,8 @@ static void klaar() {
   if (werker.joinable()) werker.join();
   SetThreadExecutionState(ES_CONTINUOUS);
   bezig = false;
+  laatste = std::move(oogst.laatste);
+  laatste.gestopt = oogst.gestopt;
   if (wil_sluiten) { DestroyWindow(hoofd); return; }
   schakel();
   if (!laatste_fout.empty()) {
@@ -1442,11 +1665,17 @@ static void klaar() {
     zeg(L"Gestopt. Klik weer op knop 2 om verder te gaan waar u gebleven was.");
   } else {
     wstring s = L"Klaar! Klik op knop 3 om de tekst te bekijken.";
+    if (gekozen.size() > 1 && laatste.kijkjes.empty()) {
+      s = L"Klaar! " + std::to_wstring(oogst.klaar + oogst.al_klaar) + L" van " + std::to_wstring(gekozen.size()) + L" boeken zijn omgezet.";
+      if (oogst.al_klaar) s += L" (" + std::to_wstring(oogst.al_klaar) + L" waren al klaar)";
+      s += L"\nKlik op \"Open de map\".";
+      if (oogst.mislukt) MessageBoxW(hoofd, (L"Deze boeken zijn niet gelukt:\n" + oogst.fouten).c_str(), NAAM, MB_ICONWARNING);
+    }
     if (laatste.mislukt) s += L"\n" + std::to_wstring(laatste.mislukt) + L" scan(s) konden niet gelezen worden.";
     zeg(s);
     MessageBeep(MB_OK);
     if (GetForegroundWindow() != hoofd) FlashWindow(hoofd, TRUE);
-    SetFocus(open_nu);
+    SetFocus(IsWindowEnabled(open_lees) ? open_lees : open_map);
     if (!laatste.kijkjes.empty()) open_voorbeeld(std::move(laatste.kijkjes));
     laatste.kijkjes.clear();
   }
@@ -1471,7 +1700,7 @@ static LRESULT CALLBACK venster(HWND w, UINT m, WPARAM a, LPARAM l) {
       hoofd = w;
       const DWORD K = WS_TABSTOP | BS_PUSHBUTTON;
       kopje = maak(L"STATIC", L"Oude boeken omzetten naar gewone tekst", 0, 24, 18, 592, 32, 0, groot);
-      kies = maak(L"BUTTON", L"1.  Kies het boek", K, 24, 64, 592, 62, KIES, groot);
+      kies = maak(L"BUTTON", L"1.  Kies het boek of de boeken", K, 24, 64, 592, 62, KIES, groot);
       keuze = maak(L"STATIC", L"Nog geen boek gekozen.", SS_NOPREFIX | SS_ENDELLIPSIS, 28, 134, 584, 28, 0, gewoon);
       andere_map = maak(L"BUTTON", L"Andere map...", K, 456, 170, 160, 40, ANDERE_MAP, gewoon);
       zet = maak(L"BUTTON", L"", K, 24, 222, 592, 62, ZET, groot);
@@ -1479,9 +1708,10 @@ static LRESULT CALLBACK venster(HWND w, UINT m, WPARAM a, LPARAM l) {
       proefvak = maak(L"BUTTON", L" Alleen de eerste 5 scans, om te proberen", WS_TABSTOP | BS_AUTOCHECKBOX, 28, 292, 584, 30, PROEFVAK, gewoon);
       balk = maak(PROGRESS_CLASSW, L"", 0, 24, 334, 592, 22, 0, gewoon);
       status = maak(L"STATIC", L"Klik op knop 1 om te beginnen.", SS_NOPREFIX, 28, 364, 584, 56, 0, gewoon);
-      open_nu = maak(L"BUTTON", L"3.  Bekijk in de spelling van nu", K, 24, 426, 592, 62, OPEN_NU, groot);
-      open_boek = maak(L"BUTTON", L"Zoals in het boek", K, 24, 498, 290, 44, OPEN_BOEK, gewoon);
-      open_map = maak(L"BUTTON", L"Map met alle teksten", K, 326, 498, 290, 44, OPEN_MAP, gewoon);
+      open_lees = maak(L"BUTTON", L"3.  Bekijk de tekst", K, 24, 426, 592, 62, OPEN_LEES, groot);
+      open_nu = maak(L"BUTTON", L"Spelling van nu", K, 24, 498, 190, 44, OPEN_NU, gewoon);
+      open_boek = maak(L"BUTTON", L"Zoals in het boek", K, 225, 498, 190, 44, OPEN_BOEK, gewoon);
+      open_map = maak(L"BUTTON", L"Open de map", K, 426, 498, 190, 44, OPEN_MAP, gewoon);
       toon_map();
       schakel();
       DragAcceptFiles(w, TRUE);
@@ -1501,6 +1731,7 @@ static LRESULT CALLBACK venster(HWND w, UINT m, WPARAM a, LPARAM l) {
         case ANDERE_MAP: kies_map(); break;
         case PROEFVAK: schakel(); break;
         case ZET: begin(); break;
+        case OPEN_LEES: open(laatste.lees); break;
         case OPEN_NU: open(laatste.nu); break;
         case OPEN_BOEK: open(laatste.boek); break;
         case OPEN_MAP:
@@ -1552,9 +1783,31 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR, int) {
 
   int n = 0;
   LPWSTR *arg = CommandLineToArgvW(GetCommandLineW(), &n);
-  if (n == 4 && !lstrcmpiW(arg[1], L"/stil")) {  // zonder venster: /stil boek.pdf uitmap
+  if (n == 4 && !lstrcmpiW(arg[1], L"/tekst")) {  // om de regels te proberen: overgetypte oude tekst, zonder scan
+    string t, w;
+    Spelling sp;
+    if (!lees_bestand(arg[2], t) || !lees_bestand(programmamap() + L"\\woorden.txt", w) || !sp.laad(w)) return 1;
+    Blad b;
+    b.emplace_back();
+    for (size_t p = 0, e; p < t.size(); p = e + 1) {
+      e = min(t.find('\n', p), t.size());
+      Regel r;
+      wstring l = breed(t.substr(p, e - p));
+      for (size_t q = 0, f; q < l.size(); q = f + 1) { f = min(l.find(L' ', q), l.size()); if (f > q) r.push_back({l.substr(q, f - q), 90}); }
+      if (r.empty()) { if (!b.back().empty()) b.emplace_back(); } else b.back().push_back(r);
+    }
+    if (b.back().empty()) b.pop_back();
+    nabewerken(b);
+    Blad k = hertaal(b, sp);
+    return !schrijf_bestand(wstring(arg[3]) + L"-nu.txt", naar_txt({k}, false)) || !schrijf_bestand(wstring(arg[3]) + L"-leesbaar.txt", leesbaar_txt(Leesbaar(sp).boek({k})));
+  }
+  if (n == 4 && !lstrcmpiW(arg[1], L"/stil")) {  // zonder venster: /stil "boek.pdf|boek2.pdf" uitmap
     try {
-      return verwerk({arg[2]}, false, arg[3], stop, [](int, int, int) {}).mislukt ? 2 : 0;
+      vector<vector<wstring>> v;
+      wstring l = arg[2];
+      for (size_t p = 0, e; p <= l.size(); p = e + 1) { e = min(l.find(L'|', p), l.size()); v.push_back({l.substr(p, e - p)}); }
+      auto o = verwerk_alles(v, false, arg[3], stop, [](int, int) {}, [](int, int, int) {});
+      return o.mislukt || o.laatste.mislukt ? 2 : 0;
     } catch (...) { return 1; }
   }
 

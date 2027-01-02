@@ -1,7 +1,8 @@
 # Boekletter
 
 Zet scans van oude boeken (gotische druk, fraktur, oude letter met lange s) om naar gewone tekst.
-Je krijgt elke tekst twee keer: letterlijk zoals in het boek, en in de spelling van nu.
+Je krijgt elke tekst drie keer: letterlijk zoals in het boek, in de spelling van nu, en als leesbare doorlopende tekst.
+Veel boeken achter elkaar kan ook.
 Voor Windows 7 en nieuwer, ook 32-bit. Alles gebeurt op de eigen pc.
 
 ## Installeren
@@ -30,6 +31,7 @@ Op Ubuntu 24.04 (ook in WSL):
 | Map | Inhoud |
 | --- | --- |
 | `src/main.cpp` | venster, scans lezen, kolommen, tekst wegschrijven |
+| `src/leesbaar.h` | leesbare tekst: oude uitdrukkingen, naamvallen en ontkenning, met vaste regels |
 | `src/voorbeeld.h` | voorbeeldvenster: scan en tekst naast elkaar |
 | `src/spelling.h` | oude spelling naar hedendaagse spelling, met regels en woordenlijst |
 | `src/update.h` | nieuwe versie zoeken en ophalen |

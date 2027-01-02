@@ -121,7 +121,7 @@ class Spelling {
       "ons ons|u u|uwe uw|uwen uw|uyt uit|wt uit|wten uit den|goet goed|quaet kwaad|quade kwade|broot brood|doot dood|heylighe heilige|heylige heilige|heyligen heiligen|"
       "helle hel|eewigh eeuwig|eeuwighe eeuwige|vloeck vloek|perijckel perikel|perijckelen perikelen|ware ware|liete liete|vergave vergave|aerde aarde|hemel hemel|geest geest|gheest geest|"
       "leven leven|besmettende besmettende|kennisse kennis|verlossinghe verlossing|verlossinge verlossing|zyn zijn|syde zijde|tijdt tijd|tijt tijd|tyt tijd|heyl-meester heelmeester|heylmeester heelmeester|"
-      "misdadighe misdadige|gantsch gans|gantsche ganse|gansch gans|gansche ganse|natueren nature|nature nature|overtredet overtreedt|moordadige moorddadige|voorgaenden voorgaanden|voorgaende voorgaande|navolgenden navolgenden|volgenden volgenden|hoofdelinghe hoofdelings|hoofdelinge hoofdelings|reede reeds|moordadighe moorddadige|deghe dege|grooten grote|groote grote|groot groot|heyr heir|sulcx zulks|verde ver|bestaet bestaat|teghen tegen|tegen tegen|hun hun|hen hen|meer meer|maer maar|daerom daarom|waerom waarom|hier hier|alhier alhier|";
+      "misdadighe misdadige|gantsch gans|gantsche ganse|gansch gans|gansche ganse|natueren nature|nature nature|overtredet overtreedt|moordadige moorddadige|ginck ging|gingh ging|ginghen gingen|vingh ving|hingh hing|ontfingh ontving|ontfangen ontvangen|ontfanghen ontvangen|yegelick iegelijk|yegelijck iegelijk|iegelick iegelijk|yeghelick iegelijk|yeder ieder|yemant iemand|yemandt iemand|niemant niemand|niemandt niemand|yet iets|yets iets|niet niet|nederliggen neerliggen|sachtkens zachtjes|sachtkins zachtjes|sone zoon|soon zoon|straffe straf|verderve verderve|hebbe hebbe|eenichgeboren eniggeboren|eenigh enig|eenige enige|eenighe enige|quaet kwaad|voorgaenden voorgaanden|voorgaende voorgaande|navolgenden navolgenden|volgenden volgenden|hoofdelinghe hoofdelings|hoofdelinge hoofdelings|reede reeds|moordadighe moorddadige|deghe dege|grooten grote|groote grote|groot groot|heyr heir|sulcx zulks|verde ver|bestaet bestaat|teghen tegen|tegen tegen|hun hun|hen hen|meer meer|maer maar|daerom daarom|waerom waarom|hier hier|alhier alhier|";
     S s = V;
     for (size_t p = 0, e; (e = s.find('|', p)) != S::npos; p = e + 1) {
       S d = s.substr(p, e - p);
@@ -187,6 +187,10 @@ class Spelling {
     return uit;
   }
 
+  int rangorde(const S &w) const { return rang(w); }
+  std::unordered_map<S, int> boekwoorden;  // hoe vaak elk woord in dit boek voorkomt
+  // Een onbekend woord dat telkens terugkomt is een naam of vakwoord, geen leesfout.
+  bool vaak(const S &w) const { auto i = boekwoorden.find(w); return w.size() > 3 && i != boekwoorden.end() && i->second >= 4; }
   // Een heel gewoon woord, ook zonder dat er iets aan veranderd hoeft te worden.
   bool gewoon(const S &w) const { return vast.count(w) || rang(w) >= 5; }
   bool is_vast(const S &w) const { return vast.count(w) > 0; }

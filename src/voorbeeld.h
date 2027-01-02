@@ -3,12 +3,13 @@
 #pragma once
 #include <richedit.h>
 
-enum { V_VORIGE = 201, V_VOLGENDE, V_WISSEL, V_HEEL, V_DICHT };
+enum { V_VORIGE = 201, V_VOLGENDE, V_LEES, V_SPEL, V_BOEK, V_HEEL, V_DICHT };
 
-static HWND voorbeeld, v_vorige, v_volgende, v_nummer, v_wissel, v_tekst, v_uitleg, v_rood, v_heel, v_dicht;
+static HWND voorbeeld, v_vorige, v_volgende, v_nummer, v_soort[3], v_tekst, v_uitleg, v_rood, v_heel, v_dicht;
 static vector<Kijkje> kijkjes;
 static size_t v_nu = 0;
-static bool v_als_boek = false, v_groot = false;
+static int v_keus = 0;  // 0 leesbaar, 1 spelling van nu, 2 zoals in het boek
+static bool v_groot = false;
 static RECT v_vlak;          // hier staat de scan
 static POINT v_muis;
 
@@ -25,10 +26,10 @@ static DWORD CALLBACK v_lees(DWORD_PTR c, LPBYTE uit, LONG n, LONG *gelezen) {
 static void v_toon() {
   const Kijkje &k = kijkjes[v_nu];
   SetWindowTextW(v_nummer, (L"Scan " + std::to_wstring(v_nu + 1) + L" van " + std::to_wstring(kijkjes.size())).c_str());
-  SetWindowTextW(v_wissel, v_als_boek ? L"Toon de spelling van nu" : L"Toon zoals in het boek");
+  for (int i = 0; i < 3; i++) Button_SetCheck(v_soort[i], i == v_keus ? BST_CHECKED : BST_UNCHECKED);
   EnableWindow(v_vorige, v_nu > 0);
   EnableWindow(v_volgende, v_nu + 1 < kijkjes.size());
-  Bron b{v_als_boek ? &k.boek : &k.nu, 0};
+  Bron b{v_keus == 0 ? &k.lees : v_keus == 1 ? &k.nu : &k.boek, 0};
   EDITSTREAM e{};
   e.dwCookie = (DWORD_PTR)&b;
   e.pfnCallback = v_lees;
@@ -55,7 +56,8 @@ static void v_indeling() {
   zet_op(v_vorige, R, R, S(120), K);
   zet_op(v_nummer, R + S(120), R + (K - regel) / 2, midden - R * 2 - S(240), regel);
   zet_op(v_volgende, midden - R - S(120), R, S(120), K);
-  zet_op(v_wissel, b - R - S(260), R, S(260), K);
+  const int tb = (b - midden - R) / 3;
+  for (int i = 0; i < 3; i++) zet_op(v_soort[i], midden + i * tb, R, tb - S(4), K);
   v_vlak = {R, R * 2 + K, midden - R, onder - R};
   zet_op(v_tekst, midden, R * 2 + K, b - midden - R, onder - R * 3 - K);
   zet_op(v_uitleg, R, onder, b - R * 4 - S(390), regel);
@@ -146,7 +148,7 @@ static LRESULT CALLBACK v_venster(HWND w, UINT m, WPARAM a, LPARAM l) {
         }
         case V_VORIGE: if (v_nu > 0) v_nu--, v_toon(); break;
         case V_VOLGENDE: if (v_nu + 1 < kijkjes.size()) v_nu++, v_toon(); break;
-        case V_WISSEL: v_als_boek = !v_als_boek; v_toon(); break;
+        case V_LEES: case V_SPEL: case V_BOEK: if (v_keus != LOWORD(a) - V_LEES) v_keus = LOWORD(a) - V_LEES, v_toon(); break;
         case V_HEEL:
           v_sluit();
           Button_SetCheck(proefvak, BST_UNCHECKED);
@@ -172,7 +174,8 @@ static void open_voorbeeld(vector<Kijkje> k) {
   if (k.empty() || !rijk || voorbeeld) return;
   kijkjes = std::move(k);
   v_nu = 0;
-  v_als_boek = v_groot = false;
+  v_keus = 0;
+  v_groot = false;
   HINSTANCE hi = GetModuleHandleW(nullptr);
   static ATOM klasse = 0;
   if (!klasse) {
@@ -199,13 +202,16 @@ static void open_voorbeeld(vector<Kijkje> k) {
   v_vorige = mk(L"BUTTON", L"Vorige", K, V_VORIGE);
   v_nummer = mk(L"STATIC", L"", SS_CENTER, 0);
   v_volgende = mk(L"BUTTON", L"Volgende", K, V_VOLGENDE);
-  v_wissel = mk(L"BUTTON", L"", K, V_WISSEL);
-  v_tekst = mk(MSFTEDIT_CLASS, L"", WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, WS_EX_CLIENTEDGE);
+  const DWORD W = BS_AUTORADIOBUTTON | BS_PUSHLIKE;
+  v_soort[0] = mk(L"BUTTON", L"Leesbaar", W | WS_TABSTOP | WS_GROUP, V_LEES);
+  v_soort[1] = mk(L"BUTTON", L"Spelling van nu", W, V_SPEL);
+  v_soort[2] = mk(L"BUTTON", L"Zoals in het boek", W, V_BOEK);
+  v_tekst = mk(MSFTEDIT_CLASS, L"", WS_GROUP | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, WS_EX_CLIENTEDGE);
   SendMessageW(v_tekst, EM_EXLIMITTEXT, 0, 8 << 20);
   SendMessageW(v_tekst, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(S(12), S(12)));
   v_uitleg = mk(L"STATIC", L"Klik op de scan om hem groter te zien.", SS_NOPREFIX | SS_ENDELLIPSIS, 0);
   v_rood = mk(L"STATIC", L"Rode woorden zijn onzeker: kijk die na.", SS_NOPREFIX | SS_ENDELLIPSIS, 0);
-  v_heel = mk(L"BUTTON", L"Goed, doe het hele boek", K, V_HEEL);
+  v_heel = mk(L"BUTTON", gekozen.size() > 1 ? L"Goed, doe alle boeken" : L"Goed, doe het hele boek", K, V_HEEL);
   v_dicht = mk(L"BUTTON", L"Sluiten", K, V_DICHT);
   v_indeling();
   v_toon();
